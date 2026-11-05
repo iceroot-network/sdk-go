@@ -378,3 +378,46 @@ func TestIDSignInServerRequiresEveryExpectedField(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestIDSignInCheckedPathReadsOnlyTheCanonicalFormOfTheTimes(t *testing.T) {
+	ctx := context.Background()
+	s := testSDK(t)
+	chain := idChain(t, s, "iceroot-devnet", idGenesis)
+	account := idAccount(t, s, chain, "signer")
+	message, err := chain.BuildSignIn(ctx, idRequest(account, idOrigin))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = chain.ParseSignIn(ctx, message, idExpected(account), idNow); err != nil {
+		t.Fatal(err)
+	}
+	issued := time.Unix(idIssued, 0).UTC().Format("2006-01-02T15:04:05")
+	expires := time.Unix(idIssued+300, 0).UTC().Format("2006-01-02T15:04:05")
+	// The same instants in another form: a fraction of a second, and an offset of zero. Each is a
+	// well-formed message that the chain's own format does not define.
+	for _, c := range []struct{ canonical, other string }{
+		{"Issued at: " + issued + "Z", "Issued at: " + issued + ".000Z"},
+		{"Issued at: " + issued + "Z", "Issued at: " + issued + "+00:00"},
+		{"Expires at: " + expires + "Z", "Expires at: " + expires + ".000Z"},
+		{"Expires at: " + expires + "Z", "Expires at: " + expires + "+00:00"},
+	} {
+		if !strings.Contains(message, c.canonical) {
+			t.Fatalf("%q not in %q", c.canonical, message)
+		}
+		variant := strings.Replace(message, c.canonical, c.other, 1)
+		// The plain path refuses it as sign-in text ...
+		_, err = account.SignMessage(ctx, chain, []byte(variant))
+		if errorCode(err) != "InvalidArgument" || idReason(err) != idPlainRefusal {
+			t.Fatalf("%s: plain path: %v", c.other, err)
+		}
+		// ... and the checked path neither signs nor reads it.
+		_, err = account.SignSignIn(ctx, chain, variant, idOrigin, idNow)
+		if errorCode(err) != "InvalidSignIn" || idReason(err) != "expired" {
+			t.Fatalf("%s: sign: %v", c.other, err)
+		}
+		_, err = chain.ParseSignIn(ctx, variant, idExpected(account), idNow)
+		if errorCode(err) != "InvalidSignIn" || idReason(err) != "expired" {
+			t.Fatalf("%s: parse: %v", c.other, err)
+		}
+	}
+}
