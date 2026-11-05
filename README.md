@@ -104,9 +104,23 @@ message formats. A message is UTF-8 text: other bytes are refused with `InvalidA
 in today's format a message signature over a transaction's bytes would sign that transaction.
 `SignMessage` also refuses, with `InvalidArgument`, text whose first line is an ownership
 proof's and a website's sign-in message: any text the sign-in parser accepts for some network,
-origin, account and time, a lapsed challenge included. Sign a website's sign-in message with
-`SignSignIn`, which signs only once the message passes its checks against the page's origin,
-the account and the time; a refusal is `InvalidSignIn`.
+origin, account and time, of version 1 or version 2, a lapsed challenge included. Sign a
+website's sign-in message with `SignSignIn`, which signs only once the message passes its checks
+against the page's origin, the account and the time; a refusal is `InvalidSignIn`.
+
+#### The IceRoot chain's own formats
+
+`IDDevnet`, `SDK.LoadIDChain`, `SDK.IDAccountFromPhrase`, `SDK.IDAccountFromSeed`,
+`IDAccount.SignMessage`, `IDAccount.SignSignIn`, `IDChain.BuildSignIn`, `IDChain.ParseSignIn`,
+`IDChain.VerifySignIn`, `IDChain.VerifyMessage`: ML-DSA-65 keys and the sign-in message of version
+2, which names the chain's network and the algorithm and carries the full public key and a
+Bech32m address (`tice` on a test network). A website's server builds the message; the wallet
+signs it with `SignSignIn`, which first checks the page's origin, the key's own public key and
+address, the network's name and the times, and refuses with `InvalidSignIn` and a reason
+(`details.reason`: `format`, `field`, `origin`, `network`, `identity`, `mismatch` or `expired`);
+the server checks the message again and verifies the signature with `VerifySignIn`. `SignMessage`
+of an `IDAccount` is the plain path and refuses sign-in text of both versions with
+`InvalidArgument`.
 
 ### Transactions
 
