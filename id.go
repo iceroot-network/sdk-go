@@ -95,8 +95,19 @@ func (s *SDK) idAccount(ctx context.Context, op string, args map[string]any) (*I
 }
 
 // IDAccountFromPhrase derives the account at o of an 18, 21 or 24 word phrase on chain.
+//
+// A Go string cannot be overwritten, so the phrase and the passphrase passed here stay in memory
+// until the garbage collector reuses them. A wallet should hold the phrase elsewhere, as bytes,
+// and use IDAccountFromPhraseBytes, which wipes the bytes it is given.
 func (s *SDK) IDAccountFromPhrase(ctx context.Context, chain *IDChain, phrase string, o AccountOptions) (*IDAccount, error) {
 	return s.idAccount(ctx, "idKeyPhrase", map[string]any{"profile": chain.profile, "hrp": chain.Hrp, "phrase": phrase, "account": o.Account, "index": o.Index, "passphrase": o.Passphrase})
+}
+
+// IDAccountFromPhraseBytes is IDAccountFromPhrase for a phrase held as UTF-8 bytes. The slice is
+// overwritten with zeros on return, whatever the outcome, and no Go string is made of it.
+func (s *SDK) IDAccountFromPhraseBytes(ctx context.Context, chain *IDChain, phrase []byte, o AccountOptions) (*IDAccount, error) {
+	defer clear(phrase)
+	return s.idAccount(ctx, "idKeyPhrase", map[string]any{"profile": chain.profile, "hrp": chain.Hrp, "phraseHex": secret(phrase), "account": o.Account, "index": o.Index, "passphrase": o.Passphrase})
 }
 
 // IDAccountFromSeed makes the key of a 32-byte seed (a validator's or a second key). The slice is

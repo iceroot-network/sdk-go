@@ -110,7 +110,7 @@ against the page's origin, the account and the time; a refusal is `InvalidSignIn
 
 #### The IceRoot chain's own formats
 
-`IDDevnet`, `SDK.LoadIDChain`, `SDK.IDAccountFromPhrase`, `SDK.IDAccountFromSeed`,
+`IDDevnet`, `SDK.LoadIDChain`, `SDK.IDAccountFromPhrase`, `SDK.IDAccountFromPhraseBytes`, `SDK.IDAccountFromSeed`,
 `IDAccount.SignMessage`, `IDAccount.SignSignIn`, `IDChain.BuildSignIn`, `IDChain.ParseSignIn`,
 `IDChain.VerifySignIn`, `IDChain.VerifyMessage`: ML-DSA-65 keys and the sign-in message of version
 2, which names the chain's network and the algorithm and carries the full public key and a

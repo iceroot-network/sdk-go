@@ -1,6 +1,7 @@
 package iceroot
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -432,5 +433,38 @@ func TestIDSignInCheckedPathReadsOnlyTheCanonicalFormOfTheTimes(t *testing.T) {
 		if errorCode(err) != "InvalidSignIn" || idReason(err) != "expired" {
 			t.Fatalf("%s: parse: %v", c.other, err)
 		}
+	}
+}
+
+// A phrase given as bytes makes the same account as the same phrase given as a string, and the
+// caller's slice is wiped, whatever the outcome.
+func TestIDAccountFromPhraseBytesEqualsTheStringEntryPointAndWipesItsInput(t *testing.T) {
+	s := testSDK(t)
+	ctx := context.Background()
+	chain := idChain(t, s, "iceroot-devnet", idGenesis)
+	recovery, err := s.GeneratePhrase(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := AccountOptions{Index: 3}
+	fromString, err := s.IDAccountFromPhrase(ctx, chain, recovery, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = fromString.Release(ctx) })
+	input := []byte(recovery)
+	fromBytes, err := s.IDAccountFromPhraseBytes(ctx, chain, input, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = fromBytes.Release(ctx) })
+	if !bytes.Equal(input, make([]byte, len(input))) {
+		t.Fatal("phrase bytes not wiped")
+	}
+	if fromBytes.Address != fromString.Address || fromBytes.PublicKey != fromString.PublicKey || fromBytes.Path != fromString.Path {
+		t.Fatal("phrase bytes derived another account")
+	}
+	if !strings.HasPrefix(fromBytes.Address, "tice1") {
+		t.Fatalf("address %q lacks the chain's prefix", fromBytes.Address)
 	}
 }
