@@ -197,6 +197,19 @@ func TestIDSignInCheckedPathRefusesAWellFormedMessageThatBreaksARule(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A challenge of version 1, built by the classical builder, is no message of this format.
+	classical, err := s.FromLegacyPassphrase(ctx, Devnet(), "probe passphrase")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer classical.Release(ctx)
+	v1, err := s.BuildSignIn(ctx, Devnet(), SignInRequest{Origin: idOrigin, PublicKey: classical.PublicKey, Nonce: idNonce, IssuedAt: idIssued, ExpiresAt: idIssued + 300})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(v1, "Version: 1") {
+		t.Fatalf("not a version 1 message: %q", v1)
+	}
 	for _, c := range []struct {
 		name    string
 		signer  *IDAccount
@@ -211,7 +224,7 @@ func TestIDSignInCheckedPathRefusesAWellFormedMessageThatBreaksARule(t *testing.
 		{"wrong account", other, message, idOrigin, idNow, "mismatch"},
 		{"other network", account, foreign, idOrigin, idNow, "network"},
 		{"not a sign-in message", account, "Sign in to validators.example", idOrigin, idNow, "format"},
-		{"version 1", account, strings.Replace(message, "Version: 2", "Version: 1", 1), idOrigin, idNow, ""},
+		{"version 1", account, v1, idOrigin, idNow, "format"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			_, err := c.signer.SignSignIn(ctx, chain, c.message, c.origin, c.now)

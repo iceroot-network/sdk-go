@@ -118,7 +118,9 @@ Bech32m address (`tice` on a test network). A website's server builds the messag
 signs it with `SignSignIn`, which first checks the page's origin, the key's own public key and
 address, the network's name and the times, and refuses with `InvalidSignIn` and a reason
 (`details.reason`: `format`, `field`, `origin`, `network`, `identity`, `mismatch` or `expired`);
-the server checks the message again and verifies the signature with `VerifySignIn`. `SignMessage`
+the server checks the message again and verifies the signature with `VerifySignIn`; `ParseSignIn`
+and `VerifySignIn` require every field of the expected values (`Origin`, `PublicKey` and `Address`)
+and refuse an empty one with `InvalidArgument` before any check. `SignMessage`
 of an `IDAccount` is the plain path and refuses sign-in text of both versions with
 `InvalidArgument`.
 
