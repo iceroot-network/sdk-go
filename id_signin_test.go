@@ -269,6 +269,20 @@ func TestIDMessagesRefuseSignInText(t *testing.T) {
 		}
 		texts = append(texts, text)
 	}
+	// A challenge of version 1 is sign-in text on this path as well.
+	classical, err := s.FromLegacyPassphrase(ctx, Devnet(), "probe passphrase")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer classical.Release(ctx)
+	v1, err := s.BuildSignIn(ctx, Devnet(), SignInRequest{Origin: idOrigin, PublicKey: classical.PublicKey, Nonce: idNonce, IssuedAt: idIssued, ExpiresAt: idIssued + 300})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(v1, "Version: 1") {
+		t.Fatalf("not a version 1 message: %q", v1)
+	}
+	texts = append(texts, v1)
 	for i, text := range texts {
 		_, err := account.SignMessage(ctx, chain, []byte(text))
 		if errorCode(err) != "InvalidArgument" || idReason(err) != idPlainRefusal {
@@ -323,6 +337,44 @@ func TestMessagesOfTheClassicalProfileRefuseAVersionTwoMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err = a.SignMessage(ctx, []byte("hello")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestIDSignInServerRequiresEveryExpectedField(t *testing.T) {
+	ctx := context.Background()
+	s := testSDK(t)
+	chain := idChain(t, s, "iceroot-devnet", idGenesis)
+	account := idAccount(t, s, chain, "signer")
+	message, err := chain.BuildSignIn(ctx, idRequest(account, idOrigin))
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, err := account.SignSignIn(ctx, chain, message, idOrigin, idNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for field, set := range map[string]func(*SignInExpected){
+		"origin":    func(e *SignInExpected) { e.Origin = "" },
+		"publicKey": func(e *SignInExpected) { e.PublicKey = "" },
+		"address":   func(e *SignInExpected) { e.Address = "" },
+	} {
+		expected := idExpected(account)
+		set(&expected)
+		_, parseErr := chain.ParseSignIn(ctx, message, expected, idNow)
+		_, verifyErr := chain.VerifySignIn(ctx, message, expected, idNow, signed.Signature)
+		for name, err := range map[string]error{"ParseSignIn": parseErr, "VerifySignIn": verifyErr} {
+			var e *Error
+			if !errors.As(err, &e) || e.Code != "InvalidArgument" || !strings.Contains(string(e.Details), field) {
+				t.Fatalf("%s without %s: %v", name, field, err)
+			}
+		}
+	}
+	// With every field set, both calls pass.
+	if _, err = chain.ParseSignIn(ctx, message, idExpected(account), idNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = chain.VerifySignIn(ctx, message, idExpected(account), idNow, signed.Signature); err != nil {
 		t.Fatal(err)
 	}
 }

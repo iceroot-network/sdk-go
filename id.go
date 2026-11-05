@@ -7,6 +7,20 @@ import (
 	"time"
 )
 
+// requireExpected refuses an expected set with a field left empty: an empty field would be left
+// out of the call and not compared at all, so a server that forgot one would accept any value.
+func requireExpected(expected SignInExpected) error {
+	for _, field := range []struct{ name, value string }{
+		{"origin", expected.Origin}, {"publicKey", expected.PublicKey}, {"address", expected.Address},
+	} {
+		if field.value == "" {
+			details, _ := json.Marshal(map[string]string{"field": field.name})
+			return &Error{Code: "InvalidArgument", Message: "the expected " + field.name + " is required", Details: details}
+		}
+	}
+	return nil
+}
+
 // IDDevnet returns the profile of the IceRoot chain's own formats: ML-DSA-65 keys, Bech32m
 // addresses and the sign-in message of version 2. No node is contacted. Load the chain's network
 // description with LoadIDChain to use it.
@@ -128,8 +142,12 @@ func (c *IDChain) BuildSignIn(ctx context.Context, request SignInRequest) (strin
 // ParseSignIn returns the fields of the sign-in message after every check, at now: the fixed
 // lines, a secure origin with URI its /login, the chain's network name, the forms of the key,
 // address and nonce, that the address is the key's on this chain, the fields of expected and the
-// times. Set every field of expected. A refusal is InvalidSignIn with its reason.
+// times. Every field of expected must be set: an empty one is InvalidArgument, with its name in
+// the details, and no call is made. A refusal of the message is InvalidSignIn with its reason.
 func (c *IDChain) ParseSignIn(ctx context.Context, message string, expected SignInExpected, now time.Time) (json.RawMessage, error) {
+	if err := requireExpected(expected); err != nil {
+		return nil, err
+	}
 	var out json.RawMessage
 	err := c.sdk.call(ctx, "idSignInParse", map[string]any{"chain": c.handle, "message": message, "expected": expected, "now": now.UnixMilli()}, &out)
 	return out, err
@@ -137,8 +155,11 @@ func (c *IDChain) ParseSignIn(ctx context.Context, message string, expected Sign
 
 // VerifySignIn is what a website's server runs on a signed message: the checks of ParseSignIn,
 // then the signature (hex) by the key the message names. The caller compares the returned
-// nonce with the one it issued.
+// nonce with the one it issued. As in ParseSignIn, an empty field of expected is InvalidArgument.
 func (c *IDChain) VerifySignIn(ctx context.Context, message string, expected SignInExpected, now time.Time, signature string) (json.RawMessage, error) {
+	if err := requireExpected(expected); err != nil {
+		return nil, err
+	}
 	var out json.RawMessage
 	err := c.sdk.call(ctx, "idSignInVerify", map[string]any{"chain": c.handle, "message": message, "expected": expected, "now": now.UnixMilli(), "signature": signature}, &out)
 	return out, err
