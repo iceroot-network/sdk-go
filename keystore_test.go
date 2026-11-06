@@ -259,9 +259,72 @@ func accountSeed(t *testing.T, phrase, passphrase string, coin, account, index u
 	return bip39Seed, node[:32]
 }
 
+// openKeystoreByHand sends one idKeyKeystore request through the module's exports, in the order
+// call() uses (alloc, write, call, read, clear, wipe the stack), and looks for the password and the
+// passphrase, as hex, in the module's memory once the request is written and before the module
+// runs. That is the control of the search used below: it shows that the search can see the two
+// secrets whose absence is asserted afterwards. The key the request made is released.
+func openKeystoreByHand(t *testing.T, s *SDK, chain *IDChain, stored []byte, password, passphrase string, options AccountOptions) {
+	t.Helper()
+	ctx := context.Background()
+	request, err := json.Marshal(map[string]any{
+		"op": "idKeyKeystore", "profile": chain.profile, "hrp": chain.Hrp, "keystore": hex.EncodeToString(stored),
+		"password": hex.EncodeToString([]byte(password)), "account": options.Account, "index": options.Index,
+		"passphraseHex": hex.EncodeToString([]byte(passphrase)), "maxMemoryKib": uint32(65536),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(request)
+	p, err := s.module.ExportedFunction("sdk_alloc").Call(ctx, uint64(len(request)))
+	if err != nil || len(p) != 1 || p[0] == 0 || !s.module.Memory().Write(uint32(p[0]), request) {
+		t.Fatal("input allocation failed", err)
+	}
+	memory, ok := s.module.Memory().Read(0, s.module.Memory().Size())
+	if !ok {
+		t.Fatal("no memory")
+	}
+	for name, value := range map[string]string{"password": password, "passphrase": passphrase} {
+		if !bytes.Contains(memory, []byte(hex.EncodeToString([]byte(value)))) {
+			t.Fatalf("the %s was not found in a request the module has not read: the search cannot see it", name)
+		}
+	}
+	result, err := s.module.ExportedFunction("sdk_call").Call(ctx)
+	if err != nil || len(result) != 1 {
+		t.Fatal("call failed", err)
+	}
+	response, ok := s.module.Memory().Read(uint32(result[0]>>32), uint32(result[0]))
+	if !ok {
+		t.Fatal("no response")
+	}
+	var envelope struct {
+		Result struct {
+			Handle uint32 `json:"handle"`
+		} `json:"result"`
+		Error *Error `json:"error"`
+	}
+	if err = json.Unmarshal(response, &envelope); err != nil || envelope.Error != nil {
+		t.Fatal("the request was refused:", err, envelope.Error)
+	}
+	_, _ = s.module.ExportedFunction("sdk_clear").Call(ctx)
+	_, _ = s.module.ExportedFunction("sdk_wipe_stack").Call(ctx)
+	if err = s.call(ctx, "idKeyRelease", map[string]any{"key": envelope.Result.Handle}, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // After a keystore is opened to an account and the account is released, the module's memory holds
 // no copy of the phrase, its entropy, the password, the passphrase, the BIP39 seed or the account's
-// seed. While the account is live the seed is there, which shows that the search can see it.
+// seed. While the account is live the seed is there, which shows that the search can see it, and a
+// request driven by hand shows that it can see the password and the passphrase before the module
+// has read them.
+//
+// This test looks at what remains once the account is released. Copies made and freed during the
+// call (an unwiped password buffer, an unwiped entropy) are reused at once by later allocations of
+// the same call, so they are not what this scan finds: they are checked by the module's own memory
+// test (crates/iceroot-sdk-ffi/tests/memory.rs in the Rust tree), which looks at every block as
+// it is freed and which TestSharedVectorRunners runs as its seventh vector runner when
+// SDK_VECTOR_MODULES is set.
 func TestKeystoreAccountLeavesNoPhraseOrSeed(t *testing.T) {
 	s := testSDK(t)
 	ctx := context.Background()
@@ -274,6 +337,7 @@ func TestKeystoreAccountLeavesNoPhraseOrSeed(t *testing.T) {
 		t.Fatal(err)
 	}
 	bip39Seed, seed := accountSeed(t, probePhrase, passphrase, 1, 0, 2)
+	openKeystoreByHand(t, s, chain, stored, password, passphrase, AccountOptions{Index: 2})
 	a, err := s.IDAccountFromKeystore(ctx, chain, stored, []byte(password), AccountOptions{Index: 2, Passphrase: passphrase}, 65536)
 	if err != nil {
 		t.Fatal(err)
@@ -288,9 +352,21 @@ func TestKeystoreAccountLeavesNoPhraseOrSeed(t *testing.T) {
 	if err = a.Release(ctx); err != nil {
 		t.Fatal(err)
 	}
-	memory, ok = s.module.Memory().Read(0, s.module.Memory().Size())
-	if !ok {
-		t.Fatal("no memory")
+	// absent fails when memory holds value, raw or as hex.
+	absent := func(name string, value []byte) {
+		t.Helper()
+		memory, ok := s.module.Memory().Read(0, s.module.Memory().Size())
+		if !ok {
+			t.Fatal("no memory")
+		}
+		for _, needle := range []struct {
+			form  string
+			value []byte
+		}{{"raw", value}, {"hex", []byte(hex.EncodeToString(value))}} {
+			if bytes.Contains(memory, needle.value) {
+				t.Fatalf("the %s remained in module memory (%s)", name, needle.form)
+			}
+		}
 	}
 	for _, secret := range []struct {
 		name  string
@@ -299,13 +375,6 @@ func TestKeystoreAccountLeavesNoPhraseOrSeed(t *testing.T) {
 		{"phrase", []byte(probePhrase)}, {"entropy", entropy[:]}, {"password", []byte(password)}, {"passphrase", []byte(passphrase)},
 		{"BIP39 seed", bip39Seed}, {"account seed", seed},
 	} {
-		for _, needle := range []struct {
-			form  string
-			value []byte
-		}{{"raw", secret.value}, {"hex", []byte(hex.EncodeToString(secret.value))}} {
-			if bytes.Contains(memory, needle.value) {
-				t.Fatalf("the %s remained in module memory (%s) after the account was released", secret.name, needle.form)
-			}
-		}
+		absent(secret.name+" after the account was released", secret.value)
 	}
 }
