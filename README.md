@@ -108,13 +108,18 @@ through the `IDAccount`. Release each `IDAccount` when finished; the secret key 
 
 ### Keystores
 
-`EncryptKeystore`, `ChangeKeystorePassword`, `ReencryptKeystore`, `InspectKeystore`,
-`ArmorKeystore`, `DearmorKeystore`: the shared encrypted recovery format. The Go SDK writes,
-changes and inspects keystores; it does not open one to a phrase or an account yet.
-`ChangeKeystorePassword` and `ReencryptKeystore` take a final `maxMemoryKib uint32`: the most
-key-derivation memory, in KiB, a keystore from an untrusted source may ask for. A password change
-or re-encryption applies it to the stored keystore's parameters and to the new ones, and either one
-asking for more is refused with `ParamsOutOfRange` before any key derivation. The core keeps the
+`EncryptKeystore`, `IDAccountFromKeystore`, `ChangeKeystorePassword`, `ReencryptKeystore`,
+`InspectKeystore`, `ArmorKeystore`, `DearmorKeystore`: the shared encrypted recovery format.
+`IDAccountFromKeystore` opens a keystore to the `IDAccount` at an account and index of the phrase
+it holds, inside the module: neither the phrase nor the seed reaches Go, and there is no call that
+returns the phrase of a keystore. It takes the password as a slice and wipes it, and refuses a
+keystore that holds no phrase (`UnsupportedPayload`) and a wrong password
+(`WrongPasswordOrCorrupt`) without making an account.
+`IDAccountFromKeystore`, `ChangeKeystorePassword` and `ReencryptKeystore` take a final
+`maxMemoryKib uint32`: the most key-derivation memory, in KiB, a keystore from an untrusted source
+may ask for. A password change or re-encryption applies it to the stored keystore's parameters and
+to the new ones, and opening applies it to the keystore's, and any of them asking for more is
+refused with `ParamsOutOfRange` before any key derivation. The core keeps the
 ceiling in the format's range: under 19,456 KiB it counts as 19,456, so 0 is the tightest ceiling
 rather than none, and over 524,288 KiB it counts as 524,288, the format's own ceiling and the
 TypeScript SDK's default.
