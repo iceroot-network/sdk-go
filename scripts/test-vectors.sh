@@ -11,7 +11,7 @@ export SDK_RUST_DIR="$rust"
 export SDK_VECTOR_MODULES="$root/.build/vectors"
 mkdir -p "$SDK_VECTOR_MODULES"
 # Use the existing runners with their class counts, documented differences and explicit skips.
-for pair in 'iceroot-sdk-core sdk_vectors' 'iceroot-keystore vectors' 'iceroot-vote vectors' 'iceroot-vote modes' 'iceroot-sdk-id id_vectors' 'iceroot-sdk-id builder_vectors'; do
+for pair in 'iceroot-sdk-core sdk_vectors' 'iceroot-keystore vectors' 'iceroot-vote vectors' 'iceroot-vote modes' 'iceroot-sdk-id id_vectors' 'iceroot-sdk-id builder_vectors' 'iceroot-sdk-ffi memory'; do
     read -r package test <<< "$pair"
     cargo test --manifest-path "$rust/Cargo.toml" --locked -p "$package" --test "$test" --target wasm32-wasip1 --release --no-run --message-format=json > "$root/.build/artifacts.jsonl"
     python3 - "$root/.build/artifacts.jsonl" "$SDK_VECTOR_MODULES/$package-$test.wasm" <<'PY'
