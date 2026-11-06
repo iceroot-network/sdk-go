@@ -70,8 +70,10 @@ func run(args []string, env func(string) string, out io.Writer) error {
 	if *index > 1<<31-1 {
 		return fmt.Errorf("index exceeds 2^31 - 1")
 	}
-	// A service applies its approval policy to this exact text before it signs. The phrase is
-	// held as bytes here, which the core wipes after use.
+	// A service applies its approval policy to this exact text before it signs. The core wipes the
+	// bytes it is given, but []byte(phrase) is a copy: the Go string read from the environment stays in
+	// memory (see IDAccountFromPhrase). A service that must not keep the phrase reads it as bytes from
+	// a file or standard input and passes those.
 	signer, err := offline.IDAccountFromPhraseBytes(ctx, chain, []byte(phrase), sdk.AccountOptions{Index: uint32(*index)})
 	if err != nil {
 		return err
