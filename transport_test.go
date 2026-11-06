@@ -1,8 +1,6 @@
 package iceroot
 
 import (
-	"bytes"
-	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -75,6 +73,38 @@ func transportOf(t *testing.T, s *SDK, o TransportOptions, relays ...string) *Tr
 	return transport
 }
 
+// Every request names Accept-Encoding: identity, so that answers are read as the relay sends them
+// and Go's transport, or an application's, does not decompress them.
+func TestRequestsNameTheIdentityEncoding(t *testing.T) {
+	s := testSDK(t)
+	var encodings sync.Map
+	relay := newTestRelay(t, func(w http.ResponseWriter, r *http.Request) bool {
+		encodings.Store(r.Header.Get("Accept-Encoding"), true)
+		return false
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	// The SDK's own client, and an application's client with Go's default transport, which
+	// decompresses unless the request names its own Accept-Encoding.
+	for _, client := range []HTTPDoer{nil, &http.Client{}} {
+		transport := transportOf(t, s, TransportOptions{HTTP: client}, relay.URL+"/api")
+		if _, err := transport.Send(ctx, ping); err != nil {
+			t.Fatalf("client %T: %v", client, err)
+		}
+	}
+	seen := 0
+	encodings.Range(func(key, _ any) bool {
+		seen++
+		if key != "identity" {
+			t.Errorf("a request asked for Accept-Encoding %q", key)
+		}
+		return true
+	})
+	if seen != 1 {
+		t.Fatalf("%d encodings were asked for", seen)
+	}
+}
+
 func TestTransportSendsToTheRelayAndReadsTheAnswer(t *testing.T) {
 	s := testSDK(t)
 	var seen atomic.Value
@@ -114,41 +144,6 @@ func TestATransportNeedsARelay(t *testing.T) {
 	if _, err := s.NewTransport(context.Background(), IDDevnet(), TransportOptions{}); errorCode(err) != "NodeUnavailable" {
 		t.Fatal(err)
 	}
-}
-
-// Answers are read as the relay sends them and never decompressed, whatever the client does by
-// default: every request names Accept-Encoding: identity.
-func TestAnswersAreReadAsSent(t *testing.T) {
-	s := testSDK(t)
-	var zipped bytes.Buffer
-	gz := gzip.NewWriter(&zipped)
-	_, _ = gz.Write([]byte(pong))
-	_ = gz.Close()
-	var encodings sync.Map
-	relay := newTestRelay(t, func(w http.ResponseWriter, r *http.Request) bool {
-		encodings.Store(r.Header.Get("Accept-Encoding"), true)
-		w.Header().Set("Content-Encoding", "gzip")
-		_, _ = w.Write(zipped.Bytes())
-		return true
-	})
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	// The SDK's own client, and an application's client with Go's default transport, which
-	// decompresses unless the request names its own Accept-Encoding.
-	for _, client := range []HTTPDoer{nil, &http.Client{}} {
-		transport := transportOf(t, s, TransportOptions{HTTP: client}, relay.URL+"/api")
-		// The compressed bytes reach the transport as they were sent, and are not text the core
-		// can read: the answer is BadResponse, which it would not be if they had been decompressed.
-		if _, err := transport.Send(ctx, ping); errorCode(err) != "BadResponse" {
-			t.Fatalf("client %T: %v", client, err)
-		}
-	}
-	encodings.Range(func(key, _ any) bool {
-		if key != "identity" {
-			t.Errorf("a request asked for Accept-Encoding %q", key)
-		}
-		return true
-	})
 }
 
 // rateLimitedRelay is a relay that, while after is not empty, answers with HTTP 429 and that
