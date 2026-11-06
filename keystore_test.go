@@ -317,7 +317,7 @@ func openKeystoreByHand(t *testing.T, s *SDK, chain *IDChain, stored []byte, pas
 // no copy of the phrase, its entropy, the password, the passphrase, the BIP39 seed or the account's
 // seed. While the account is live the seed is there, which shows that the search can see it, and a
 // request driven by hand shows that it can see the password and the passphrase before the module
-// has read them.
+// has read them. A wrong password, too, leaves no copy of itself.
 //
 // This test looks at what remains once the account is released. Copies made and freed during the
 // call (an unwiped password buffer, an unwiped entropy) are reused at once by later allocations of
@@ -377,4 +377,12 @@ func TestKeystoreAccountLeavesNoPhraseOrSeed(t *testing.T) {
 	} {
 		absent(secret.name+" after the account was released", secret.value)
 	}
+	// A wrong password is refused without an account and leaves no copy of itself.
+	wrong := []byte("a wrong password that must not stay in module memory")
+	given := append([]byte(nil), wrong...)
+	if refused, err := s.IDAccountFromKeystore(ctx, chain, stored, given, AccountOptions{Index: 2, Passphrase: passphrase}, 65536); refused != nil || errorCode(err) != "WrongPasswordOrCorrupt" {
+		t.Fatalf("want WrongPasswordOrCorrupt, got %v", err)
+	}
+	absent("refused password", wrong)
+	absent("passphrase after a refusal", []byte(passphrase))
 }
