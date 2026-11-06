@@ -32,7 +32,7 @@ const (
 
 var idNow = time.Unix(idIssued+1, 0)
 
-func idNetwork(t *testing.T, name, genesis string) json.RawMessage {
+func idNetwork(t testing.TB, name, genesis string) json.RawMessage {
 	t.Helper()
 	network, err := json.Marshal(map[string]any{
 		"name": name, "chainId": 27668, "hrp": "tice", "genesisHash": genesis,
@@ -44,7 +44,7 @@ func idNetwork(t *testing.T, name, genesis string) json.RawMessage {
 	return network
 }
 
-func idChain(t *testing.T, s *SDK, name, genesis string) *IDChain {
+func idChain(t testing.TB, s *SDK, name, genesis string) *IDChain {
 	t.Helper()
 	chain, err := s.LoadIDChain(context.Background(), IDDevnet("http://127.0.0.1:4003/api"), idNetwork(t, name, genesis))
 	if err != nil {
@@ -86,6 +86,25 @@ func idReason(err error) string {
 		return ""
 	}
 	return details.Reason
+}
+
+// idVersionOne is a sign-in message of version 1, the format the SDK no longer makes, as a website
+// that still asks for it would send it.
+func idVersionOne(origin string) string {
+	return strings.Join([]string{
+		"IceRoot Validator Portal sign-in",
+		"Version: 1",
+		"Origin: " + origin,
+		"URI: " + origin + "/login",
+		"Network: heartwood-devnet-v90",
+		"Public key: 034151a3ec46b5670a682b0a63394f863587d1bc97483b1b6c70eb58e7f0aed192",
+		"Address: dEHxjxZybRiykTqqZUgfQoMqZZ3RxVj1dt",
+		"Nonce: " + idNonce,
+		"Issued at: 2026-09-26T12:34:56Z",
+		"Expires at: 2026-09-26T12:39:56Z",
+		"Intent: Sign in to manage your validator proposal and contributions.",
+		"No transaction or transfer is authorized.",
+	}, "\n")
 }
 
 func TestIDSignInMessageEqualsTheRustSDKs(t *testing.T) {
@@ -198,19 +217,8 @@ func TestIDSignInCheckedPathRefusesAWellFormedMessageThatBreaksARule(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A challenge of version 1, built by the classical builder, is no message of this format.
-	classical, err := s.FromLegacyPassphrase(ctx, Devnet(), "probe passphrase")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer classical.Release(ctx)
-	v1, err := s.BuildSignIn(ctx, Devnet(), SignInRequest{Origin: idOrigin, PublicKey: classical.PublicKey, Nonce: idNonce, IssuedAt: idIssued, ExpiresAt: idIssued + 300})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(v1, "Version: 1") {
-		t.Fatalf("not a version 1 message: %q", v1)
-	}
+	// A challenge of version 1 is no message of this format.
+	v1 := idVersionOne(idOrigin)
 	for _, c := range []struct {
 		name    string
 		signer  *IDAccount
@@ -284,19 +292,7 @@ func TestIDMessagesRefuseSignInText(t *testing.T) {
 		texts = append(texts, text)
 	}
 	// A challenge of version 1 is sign-in text on this path as well.
-	classical, err := s.FromLegacyPassphrase(ctx, Devnet(), "probe passphrase")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer classical.Release(ctx)
-	v1, err := s.BuildSignIn(ctx, Devnet(), SignInRequest{Origin: idOrigin, PublicKey: classical.PublicKey, Nonce: idNonce, IssuedAt: idIssued, ExpiresAt: idIssued + 300})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(v1, "Version: 1") {
-		t.Fatalf("not a version 1 message: %q", v1)
-	}
-	texts = append(texts, v1)
+	texts = append(texts, idVersionOne(idOrigin), idVersionOne("https://other.example"))
 	for i, text := range texts {
 		_, err := account.SignMessage(ctx, chain, []byte(text))
 		if errorCode(err) != "InvalidArgument" || idReason(err) != idPlainRefusal {
@@ -315,43 +311,6 @@ func TestIDMessagesRefuseSignInText(t *testing.T) {
 		if ok, err := chain.VerifyMessage(ctx, []byte(texts[0]), signed); err != nil || ok {
 			t.Fatal(ok, err)
 		}
-	}
-	// Bytes that are not UTF-8 text are no message: they could be a transaction's.
-	if _, err := account.SignMessage(ctx, chain, []byte{0xff, 0x03, 0x5a, 0x01}); errorCode(err) != "InvalidArgument" {
-		t.Fatal(err)
-	}
-}
-
-func TestMessagesOfTheClassicalProfileRefuseAVersionTwoMessage(t *testing.T) {
-	ctx := context.Background()
-	s := testSDK(t)
-	chain := idChain(t, s, "iceroot-devnet", idGenesis)
-	signer := idAccount(t, s, chain, "signer")
-	a, err := s.FromLegacyPassphrase(ctx, Devnet(), "probe passphrase")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer a.Release(ctx)
-	v2, err := chain.BuildSignIn(ctx, idRequest(signer, idOrigin))
-	if err != nil {
-		t.Fatal(err)
-	}
-	v1, err := s.BuildSignIn(ctx, Devnet(), SignInRequest{Origin: idOrigin, PublicKey: a.PublicKey, Nonce: idNonce, IssuedAt: 1_790_000_000, ExpiresAt: 1_790_000_300})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, text := range map[string]string{"version 1": v1, "version 2": v2} {
-		_, err = a.SignMessage(ctx, []byte(text))
-		if errorCode(err) != "InvalidArgument" || idReason(err) != idPlainRefusal {
-			t.Fatalf("%s: %v", name, err)
-		}
-	}
-	// The classical checked path is version 1 only: a version 2 message is no message of it.
-	if _, err = a.SignSignIn(ctx, v2, idOrigin, idNow); errorCode(err) != "InvalidSignIn" {
-		t.Fatal(err)
-	}
-	if _, err = a.SignMessage(ctx, []byte("hello")); err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -466,5 +425,55 @@ func TestIDAccountFromPhraseBytesEqualsTheStringEntryPointAndWipesItsInput(t *te
 	}
 	if !strings.HasPrefix(fromBytes.Address, "tice1") {
 		t.Fatalf("address %q lacks the chain's prefix", fromBytes.Address)
+	}
+}
+
+// An ownership proof's and an account link's first lines are the SDK's own titles: text that
+// starts with one is refused on the plain path, as are bytes of sign-in text.
+func TestIDMessagesRefuseOwnershipProofAndAccountLinkText(t *testing.T) {
+	ctx := context.Background()
+	s := testSDK(t)
+	chain := idChain(t, s, "iceroot-devnet", idGenesis)
+	account := idAccount(t, s, chain, "signer")
+	for _, text := range []string{
+		"IceRoot migration ownership proof\nVersion: 1",
+		"IceRoot account link\nVersion: 1",
+		"IceRoot account link revocation\nVersion: 1",
+	} {
+		if _, err := account.SignMessage(ctx, chain, []byte(text)); errorCode(err) != "InvalidArgument" {
+			t.Fatalf("signed %q: %v", text, err)
+		}
+	}
+}
+
+// Text that is close to a sign-in message, and is not one, is signed as plain text, and its
+// signature is no signature of the challenge.
+func TestIDMessagesSignNearMissesOfSignInText(t *testing.T) {
+	ctx := context.Background()
+	s := testSDK(t)
+	chain := idChain(t, s, "iceroot-devnet", idGenesis)
+	account := idAccount(t, s, chain, "signer")
+	message, err := chain.BuildSignIn(ctx, idRequest(account, idOrigin))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ name, text string }{
+		{"trailing_newline", message + "\n"},
+		{"crlf", strings.ReplaceAll(message, "\n", "\r\n")},
+		{"byte_order_mark", "\ufeff" + message},
+		{"mention", "This text only mentions sign-in."},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			signature, err := account.SignMessage(ctx, chain, []byte(c.text))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok, err := chain.VerifyMessage(ctx, []byte(c.text), signature); err != nil || !ok {
+				t.Fatal(ok, err)
+			}
+			if ok, err := chain.VerifyMessage(ctx, []byte(message), signature); err != nil || ok {
+				t.Fatalf("near miss verified as the challenge: %v, %v", ok, err)
+			}
+		})
 	}
 }

@@ -23,12 +23,37 @@ func requireExpected(expected SignInExpected) error {
 
 // IDDevnet returns the profile of the IceRoot chain's own formats: ML-DSA-65 keys, Bech32m
 // addresses and the sign-in message of version 2. No node is contacted. Load the chain's network
-// description with LoadIDChain to use it.
+// description with LoadIDChain to use it. NewIDDevnet takes the indexer and the chain identity too.
 func IDDevnet(relays ...string) Profile {
+	return NewIDDevnet(IDDevnetOptions{Relays: relays})
+}
+
+// IDDevnetOptions are the options of NewIDDevnet.
+type IDDevnetOptions struct {
+	// Relays are the relay URLs including the API base path, such as http://127.0.0.1:4003/api.
+	Relays []string
+	// Indexer is the indexer URL; empty when there is none.
+	Indexer string
+	// ChainID is the chain id to pin, a decimal string; empty leaves it unpinned.
+	ChainID string
+	// GenesisHash is the genesis hash to pin, 64 lowercase hex digits; empty leaves it unpinned.
+	GenesisHash string
+}
+
+// NewIDDevnet returns the profile of a local or private devnet in the IceRoot chain's own
+// formats, with the chain identity and the indexer of o. The core checks the profile when it reads
+// it, so a relay URL, a chain id or a genesis hash of the wrong form is InvalidProfile on first
+// use, not here.
+func NewIDDevnet(o IDDevnetOptions) Profile {
+	relays := o.Relays
 	if relays == nil {
 		relays = []string{}
 	}
-	return Profile{ID: "id-devnet", Backend: "iceroot", API: Endpoints{Relays: relays}, KeyScheme: "slip10-mldsa65", CoinType: 1}
+	return Profile{
+		ID: "id-devnet", Backend: "iceroot", KeyScheme: "slip10-mldsa65", CoinType: 1,
+		API:   Endpoints{Relays: relays, Indexer: o.Indexer},
+		Chain: ChainIdentity{ChainID: o.ChainID, GenesisHash: o.GenesisHash},
+	}
 }
 
 // IDChain is a network description read strictly and checked against its profile. Release it
@@ -108,6 +133,29 @@ func (s *SDK) IDAccountFromPhrase(ctx context.Context, chain *IDChain, phrase st
 func (s *SDK) IDAccountFromPhraseBytes(ctx context.Context, chain *IDChain, phrase []byte, o AccountOptions) (*IDAccount, error) {
 	defer clear(phrase)
 	return s.idAccount(ctx, "idKeyPhrase", map[string]any{"profile": chain.profile, "hrp": chain.Hrp, "phraseHex": secret(phrase), "account": o.Account, "index": o.Index, "passphrase": o.Passphrase})
+}
+
+// IDAddressPool derives the addresses at indexes o.Index to o.Index+count-1 of a recovery phrase
+// on chain, one key at a time: each key is released at once, and only its address is kept. It
+// contacts no node. As for IDAccountFromPhrase, the phrase is a Go string and cannot be wiped.
+func (s *SDK) IDAddressPool(ctx context.Context, chain *IDChain, phrase string, o AccountOptions, count uint32) ([]string, error) {
+	if count > 10000 || uint64(o.Index)+uint64(count) > 1<<31 {
+		return nil, &Error{Code: "InvalidPath", Message: "address pool exceeds index or batch limit"}
+	}
+	out := make([]string, 0, count)
+	for i := uint32(0); i < count; i++ {
+		opts := o
+		opts.Index += i
+		a, err := s.IDAccountFromPhrase(ctx, chain, phrase, opts)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a.Address)
+		if err = a.Release(context.Background()); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // IDAccountFromSeed makes the key of a 32-byte seed (a validator's or a second key). The slice is

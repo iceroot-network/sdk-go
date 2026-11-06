@@ -23,7 +23,7 @@ func TestSharedVectorRunners(t *testing.T) {
 	if rust == "" {
 		t.Fatal("SDK_RUST_DIR required")
 	}
-	names := []string{"iceroot-sdk-core-heartwood_vectors", "iceroot-sdk-core-sdk_vectors", "iceroot-keystore-vectors", "iceroot-vote-vectors", "iceroot-vote-modes", "iceroot-sdk-api-fixtures"}
+	names := []string{"iceroot-sdk-core-sdk_vectors", "iceroot-keystore-vectors", "iceroot-vote-vectors", "iceroot-vote-modes", "iceroot-sdk-id-id_vectors", "iceroot-sdk-id-builder_vectors"}
 	for _, name := range names {
 		t.Run(name, func(t *testing.T) {
 			wasm, err := os.ReadFile(filepath.Join(dir, name+".wasm"))

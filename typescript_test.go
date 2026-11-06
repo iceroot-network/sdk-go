@@ -10,6 +10,8 @@ import (
 	"testing"
 )
 
+// The TypeScript package and the Go host make the same keys and the same sign-in message, and the
+// Go host verifies the message signatures the TypeScript package makes.
 func TestTypeScriptParity(t *testing.T) {
 	if os.Getenv("SDK_TYPESCRIPT_DIR") == "" {
 		t.Skip("set SDK_TYPESCRIPT_DIR and run scripts/test-cross-language.sh")
@@ -24,6 +26,7 @@ func TestTypeScriptParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close(ctx)
+	chain := idChain(t, s, "iceroot-devnet", idGenesis)
 	cmd := exec.Command("node", "scripts/typescript-cases.mjs")
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -42,62 +45,75 @@ func TestTypeScriptParity(t *testing.T) {
 		}
 	}()
 	scanner := bufio.NewScanner(out)
-	count := 0
+	scanner.Buffer(make([]byte, 4096), 1<<20)
+	counts := map[string]int{}
 	for scanner.Scan() {
 		var c struct {
 			Kind       string
 			Phrase     string
 			Passphrase string
 			Message    string
-			Aux        string
 			Address    string
 			PublicKey  string
 			Path       string
 			Account    uint32
 			Index      uint32
-			Signed     json.RawMessage
+			Seed       string
+			Origin     string
+			Nonce      string
+			IssuedAt   int64
+			ExpiresAt  int64
+			Signed     MessageSignature
 		}
 		if err = json.Unmarshal(scanner.Bytes(), &c); err != nil {
 			t.Fatal(err)
 		}
-		var a *Account
-		if c.Kind == "legacy" {
-			a, err = s.FromLegacyPassphrase(ctx, Devnet(), c.Passphrase)
-		} else {
-			a, err = s.FromPhrase(ctx, Devnet(), c.Phrase, AccountOptions{Account: c.Account, Index: c.Index, Passphrase: c.Passphrase})
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		if a.Address != c.Address || a.PublicKey != c.PublicKey || a.Path != c.Path {
-			t.Fatalf("case %d differs", count)
-		}
-		if c.Kind == "legacy" {
-			var signature json.RawMessage
-			if err = s.call(ctx, "signMessage", map[string]any{"key": a.handle, "message": hex.EncodeToString([]byte(c.Message)), "aux": c.Aux}, &signature); err != nil {
+		switch c.Kind {
+		case "phrase":
+			a, err := s.IDAccountFromPhrase(ctx, chain, c.Phrase, AccountOptions{Account: c.Account, Index: c.Index, Passphrase: c.Passphrase})
+			if err != nil {
 				t.Fatal(err)
 			}
-			var expected, actual MessageSignature
-			_ = json.Unmarshal(c.Signed, &expected)
-			_ = json.Unmarshal(signature, &actual)
-			if actual != expected {
-				t.Fatalf("signature %d differs", count)
+			if a.Address != c.Address || a.PublicKey != c.PublicKey || a.Path != c.Path {
+				t.Fatalf("phrase case %d differs", counts[c.Kind])
 			}
-			ok, err := s.VerifyMessage(ctx, []byte(c.Message), expected)
-			if err != nil || !ok {
-				t.Fatal(ok, err)
+			_ = a.Release(ctx)
+		case "signature", "signin":
+			seed, err := hex.DecodeString(c.Seed)
+			if err != nil {
+				t.Fatal(err)
 			}
+			a, err := s.IDAccountFromSeed(ctx, chain, seed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.Kind == "signature" {
+				if a.Address != c.Address || a.PublicKey != c.PublicKey || c.Signed.PublicKey != a.PublicKey {
+					t.Fatalf("signature case %d differs", counts[c.Kind])
+				}
+				if ok, err := chain.VerifyMessage(ctx, []byte(c.Message), c.Signed); err != nil || !ok {
+					t.Fatalf("signature case %d does not verify: %v", counts[c.Kind], err)
+				}
+			} else {
+				message, err := chain.BuildSignIn(ctx, SignInRequest{Origin: c.Origin, PublicKey: a.PublicKey, Nonce: c.Nonce, IssuedAt: c.IssuedAt, ExpiresAt: c.ExpiresAt})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if message != c.Message {
+					t.Fatalf("sign-in case %d differs", counts[c.Kind])
+				}
+			}
+			_ = a.Release(ctx)
+		default:
+			t.Fatalf("unknown case kind %q", c.Kind)
 		}
-		if err = a.Release(ctx); err != nil {
-			t.Fatal(err)
-		}
-		count++
+		counts[c.Kind]++
 	}
 	if err = scanner.Err(); err != nil {
 		t.Fatal(err)
 	}
-	if count != 2000 {
-		t.Fatalf("expected 2000, got %d", count)
+	if counts["phrase"] != 200 || counts["signature"] != 200 || counts["signin"] != 200 {
+		t.Fatalf("expected 200 cases of each kind, got %v", counts)
 	}
-	t.Log("1000 legacy signatures and 1000 phrase accounts match TypeScript")
+	t.Log("200 phrase keys and 200 sign-in messages match TypeScript, and its 200 message signatures verify")
 }

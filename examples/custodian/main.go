@@ -1,5 +1,7 @@
-// The custodian example derives an address pool offline, builds a withdrawal using node facts,
-// signs its serialized draft in an isolated runtime, submits it and waits for finality.
+// The custodian example derives an address pool for the IceRoot chain offline, signs a message
+// with the key of one address in an isolated runtime, and checks the signature in a second
+// runtime that holds no key. It contacts no node. The chain is the network description
+// (network.json) the operator gives it.
 package main
 
 import (
@@ -7,121 +9,108 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	sdk "github.com/iceroot-network/sdk-go"
+	"io"
 	"os"
 	"time"
+
+	sdk "github.com/iceroot-network/sdk-go"
 )
 
-func run() error {
-	relay := flag.String("relay", "", "relay URL including /api; omit to derive addresses offline")
-	recipient := flag.String("to", "", "withdrawal recipient")
-	amount := flag.String("amount", "", "withdrawal amount in base units")
-	confirmed := flag.Bool("confirmed", false, "classical devnet demonstration: wait for inclusion only")
-	count := flag.Uint("count", 3, "offline address pool size, at most 10000")
-	flag.Parse()
+// run is the example: args are the command line without the program name, env reads an
+// environment variable, and the results are written to out as one JSON object per line.
+func run(args []string, env func(string) string, out io.Writer) error {
+	flags := flag.NewFlagSet("custodian", flag.ContinueOnError)
+	network := flags.String("network", "", "path of the network description (network.json) of the chain")
+	count := flags.Uint("count", 3, "address pool size, at most 10000")
+	index := flags.Uint("index", 0, "address index of the key that signs")
+	message := flags.String("sign", "", "text to sign with the key at -index, and to verify in a second runtime")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if *network == "" {
+		return fmt.Errorf("give the network description with -network")
+	}
 	if *count > 10000 {
 		return fmt.Errorf("count exceeds 10000")
 	}
-	phrase := os.Getenv("ICEROOT_PHRASE")
+	phrase := env("ICEROOT_PHRASE")
 	if phrase == "" {
 		return fmt.Errorf("set ICEROOT_PHRASE to an existing recovery phrase")
 	}
+	description, err := os.ReadFile(*network)
+	if err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
+	encode := json.NewEncoder(out).Encode
+
+	// The offline runtime holds the phrase and the keys.
 	offline, err := sdk.New(ctx)
 	if err != nil {
 		return err
 	}
 	defer offline.Close(context.Background())
-	p := sdk.Devnet()
-	addresses, err := offline.AddressPool(ctx, p, phrase, sdk.AccountOptions{}, uint32(*count))
+	p := sdk.IDDevnet()
+	chain, err := offline.LoadIDChain(ctx, p, description)
 	if err != nil {
 		return err
 	}
-	if err = json.NewEncoder(os.Stdout).Encode(map[string]any{"addresses": addresses}); err != nil {
+	defer chain.Release(context.Background())
+	addresses, err := offline.IDAddressPool(ctx, chain, phrase, sdk.AccountOptions{}, uint32(*count))
+	if err != nil {
 		return err
 	}
-	if *relay == "" {
+	if err = encode(map[string]any{"network": chain.Name, "chainId": chain.ChainID, "addresses": addresses}); err != nil {
+		return err
+	}
+	if *message == "" {
 		return nil
 	}
-	if *recipient == "" || *amount == "" {
-		return fmt.Errorf("a withdrawal requires -to and -amount")
+	if *index > 1<<31-1 {
+		return fmt.Errorf("index exceeds 2^31 - 1")
 	}
+	// A service applies its approval policy to this exact text before it signs. The phrase is
+	// held as bytes here, which the core wipes after use.
+	signer, err := offline.IDAccountFromPhraseBytes(ctx, chain, []byte(phrase), sdk.AccountOptions{Index: uint32(*index)})
+	if err != nil {
+		return err
+	}
+	defer signer.Release(context.Background())
+	signature, err := signer.SignMessage(ctx, chain, []byte(*message))
+	if err != nil {
+		return err
+	}
+	if err = encode(map[string]any{"address": signer.Address, "signature": signature}); err != nil {
+		return err
+	}
+
+	// The verifying runtime holds no key and no phrase.
 	online, err := sdk.New(ctx)
 	if err != nil {
 		return err
 	}
 	defer online.Close(context.Background())
-	net, err := online.Connect(ctx, sdk.Devnet(*relay), sdk.ConnectOptions{})
+	verifying, err := online.LoadIDChain(ctx, p, description)
 	if err != nil {
 		return err
 	}
-	p = net.Profile()
-	if !*confirmed {
-		caps, err := online.Capabilities(ctx, p)
-		if err != nil {
-			return err
-		}
-		hasFinality := false
-		for _, c := range caps {
-			if c == "finality" {
-				hasFinality = true
-			}
-		}
-		if !hasFinality {
-			return fmt.Errorf("network has no finality; use -confirmed only for a classical devnet demonstration")
-		}
-	}
-	signer, err := offline.FromPhrase(ctx, p, phrase, sdk.AccountOptions{})
+	defer verifying.Release(context.Background())
+	ok, err := verifying.VerifyMessage(ctx, []byte(*message), signature)
 	if err != nil {
 		return err
 	}
-	defer signer.Release(context.Background())
-	draft, err := net.Build(ctx, signer.PublicKey, sdk.BuildRequest{Operation: sdk.Operation{Kind: "transfer", To: []sdk.Recipient{{Address: *recipient, Amount: sdk.Amount(*amount)}}}, Memo: "custodian withdrawal"})
-	if err != nil {
+	if err = encode(map[string]any{"verified": ok}); err != nil {
 		return err
 	}
-	serialized, err := draft.Serialize()
-	if err != nil {
-		return err
+	if !ok {
+		return fmt.Errorf("the signature does not verify")
 	}
-	portable, err := offline.DeserializeDraft(ctx, p, serialized)
-	if err != nil {
-		return err
-	}
-	// A service applies its approval policy to this exact summary before it signs.
-	if err = json.NewEncoder(os.Stdout).Encode(portable.Summary); err != nil {
-		return err
-	}
-	signed, err := portable.Sign(ctx, p, signer, nil)
-	if err != nil {
-		return err
-	}
-	report, err := net.Submit(ctx, signed)
-	if err != nil {
-		return err
-	}
-	fmt.Println(string(report))
-	var outcomes sdk.SubmitReport
-	if err = json.Unmarshal(report, &outcomes); err != nil {
-		return err
-	}
-	if len(outcomes.Outcomes) != 1 || outcomes.Outcomes[0].Status != "accepted" {
-		return fmt.Errorf("withdrawal was not accepted: %s", report)
-	}
-	var tx *sdk.Transaction
-	if *confirmed {
-		tx, err = net.WaitConfirmed(ctx, signed.ID)
-	} else {
-		tx, err = net.WaitFinal(ctx, signed.ID)
-	}
-	if err != nil {
-		return err
-	}
-	return json.NewEncoder(os.Stdout).Encode(tx)
+	return nil
 }
+
 func main() {
-	if err := run(); err != nil {
+	if err := run(os.Args[1:], os.Getenv, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
