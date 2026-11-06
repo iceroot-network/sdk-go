@@ -91,9 +91,15 @@ func TestKeystoreMemoryCeiling(t *testing.T) {
 	}
 }
 
+// reservedKindKeystore is the stored keystore of the shared keystore vectors (the record "the
+// reserved kind is read") whose payload is of the kind reserved for an ML-DSA-65 seed: this release
+// reads its header and does not open it.
+const reservedKindKeystore = "49524b53010100000100000000030000000495eff33ca3212d871784748e35949711004550a1424d4c6db01bcaa593c6d7375aaedb7b54311c610220448ebb125aaa7ae29fcfba881c27454b9cba1f55d06dd99832adaec9b47bb67da8ef7608db6fbe390bb720f16d9029f3"
+
 // TestIDAccountFromKeystore opens keystores the module wrote to the account of the phrase they
-// hold: the same account as the phrase gives, a refusal for a wrong password, a ceiling lower than
-// the keystore asks for or a path that cannot be derived, and no account taken by a refusal.
+// hold: the same account as the phrase gives, a refusal for a wrong password, a keystore of another
+// kind, a ceiling lower than the keystore asks for or a path that cannot be derived, the password
+// wiped after each, and no account taken by a refusal.
 func TestIDAccountFromKeystore(t *testing.T) {
 	s := testSDK(t)
 	ctx := context.Background()
@@ -104,38 +110,64 @@ func TestIDAccountFromKeystore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// refused opens the keystore and wants the refusal code, the password wiped and no account.
+	refused := func(name, code string, keystore []byte, given string, options AccountOptions, ceiling uint32) {
+		t.Helper()
+		password := []byte(given)
+		account, err := s.IDAccountFromKeystore(ctx, chain, keystore, password, options, ceiling)
+		if account != nil || errorCode(err) != code {
+			t.Fatalf("%s: want %s, got %v", name, code, err)
+		}
+		if !bytes.Equal(password, make([]byte, len(password))) {
+			t.Fatalf("%s: password not wiped on refusal", name)
+		}
+	}
 	options := AccountOptions{Account: 1, Index: 3, Passphrase: "a bip39 passphrase"}
 	direct, err := s.IDAccountFromPhrase(ctx, chain, phrase, options)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wrong := []byte("wrong password")
-	if _, err = s.IDAccountFromKeystore(ctx, chain, stored, wrong, options, 65536); errorCode(err) != "WrongPasswordOrCorrupt" {
-		t.Fatal("wrong password:", err)
-	}
-	if !bytes.Equal(wrong, make([]byte, len(wrong))) {
-		t.Fatal("password not wiped on refusal")
-	}
+	t.Cleanup(func() { _ = direct.Release(ctx) })
+	refused("wrong password", "WrongPasswordOrCorrupt", stored, "wrong password", options, 65536)
 	given := []byte("keystore password")
 	opened, err := s.IDAccountFromKeystore(ctx, chain, stored, given, options, 65536)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = opened.Release(ctx) })
 	if !bytes.Equal(given, make([]byte, len(given))) {
 		t.Fatal("password not wiped")
 	}
 	if opened.Address != direct.Address || opened.PublicKey != direct.PublicKey || opened.Path != direct.Path || opened.Path == "" {
 		t.Fatal("keystore derived another account:", opened, direct)
 	}
-	// The refusal took no account: the key handles are consecutive.
-	if opened.handle != direct.handle+1 {
-		t.Fatalf("handles %d and %d: a refusal took one", direct.handle, opened.handle)
-	}
 	// The same keystore with another account number is another account.
 	other, err := s.IDAccountFromKeystore(ctx, chain, stored, []byte("keystore password"), AccountOptions{Account: 2, Index: 3, Passphrase: "a bip39 passphrase"}, 65536)
 	if err != nil || other.Address == opened.Address {
 		t.Fatal("another account number gave the same account", err)
 	}
+	t.Cleanup(func() { _ = other.Release(ctx) })
+	// A keystore of another kind than a phrase, a ceiling under the memory the keystore asks for
+	// (refused before any key derivation) and a path that cannot be derived (refused before the
+	// keystore is opened: the wrong password is not what the refusal names).
+	reserved, err := hex.DecodeString(reservedKindKeystore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused("another kind", "UnsupportedPayload", reserved, "password", AccountOptions{}, 65536)
+	above, err := s.EncryptKeystore(ctx, []byte(phrase), []byte("password"), KeystoreParams{MemoryKib: 20480, Iterations: 2, Parallelism: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused("ceiling", "ParamsOutOfRange", above, "password", AccountOptions{}, 19456)
+	refused("account", "InvalidPath", stored, "wrong password", AccountOptions{Account: 1 << 31}, 65536)
+	refused("index", "InvalidPath", stored, "wrong password", AccountOptions{Index: 1 << 31}, 65536)
+	// No refusal took an account: the next key handle follows the last one made.
+	last, err := s.IDAccountFromKeystore(ctx, chain, stored, []byte("keystore password"), options, 65536)
+	if err != nil || last.handle != other.handle+1 {
+		t.Fatal("a refusal took a key handle:", other.handle, last, err)
+	}
+	t.Cleanup(func() { _ = last.Release(ctx) })
 	// The key signs through the module, and is gone once released.
 	message := []byte("a message for the keystore account")
 	signature, err := opened.SignMessage(ctx, chain, message)
@@ -145,31 +177,16 @@ func TestIDAccountFromKeystore(t *testing.T) {
 	if ok, err := chain.VerifyMessage(ctx, message, signature); err != nil || !ok {
 		t.Fatal(ok, err)
 	}
-	for _, account := range []*IDAccount{opened, other, direct} {
-		if err = account.Release(ctx); err != nil {
-			t.Fatal(err)
-		}
+	if err = opened.Release(ctx); err != nil {
+		t.Fatal(err)
 	}
 	if _, err = opened.SignMessage(ctx, chain, message); errorCode(err) != "KeyReleased" {
 		t.Fatal("released account signed:", err)
 	}
-	// A ceiling under the memory the keystore asks for refuses it before any key derivation.
-	above, err := s.EncryptKeystore(ctx, []byte(phrase), []byte("password"), KeystoreParams{MemoryKib: 20480, Iterations: 2, Parallelism: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = s.IDAccountFromKeystore(ctx, chain, above, []byte("password"), AccountOptions{}, 19456); errorCode(err) != "ParamsOutOfRange" {
-		t.Fatal("ceiling:", err)
-	}
-	// An account that cannot be derived is refused before the keystore is opened: the wrong
-	// password is not what the refusal names.
-	if _, err = s.IDAccountFromKeystore(ctx, chain, stored, []byte("wrong password"), AccountOptions{Account: 1 << 31}, 65536); errorCode(err) != "InvalidPath" {
-		t.Fatal("path:", err)
-	}
 }
 
 // TestIDAccountFromKeystoreAfterPasswordChanges opens the keystores a password change and a
-// re-encryption make, with the new password only.
+// re-encryption make with the new password, and not with the old one.
 func TestIDAccountFromKeystoreAfterPasswordChanges(t *testing.T) {
 	s := testSDK(t)
 	ctx := context.Background()
@@ -183,23 +200,37 @@ func TestIDAccountFromKeystoreAfterPasswordChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = direct.Release(ctx) })
+	// open wants the account of the phrase with `password`, or the refusal `code` when it is not "".
+	open := func(name string, keystore []byte, password, code string) {
+		t.Helper()
+		account, err := s.IDAccountFromKeystore(ctx, chain, keystore, []byte(password), AccountOptions{}, 65536)
+		if code != "" {
+			if account != nil || errorCode(err) != code {
+				t.Fatalf("%s: want %s, got %v", name, code, err)
+			}
+			return
+		}
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		t.Cleanup(func() { _ = account.Release(ctx) })
+		if account.Address != direct.Address || account.PublicKey != direct.PublicKey || account.Path != direct.Path {
+			t.Fatalf("%s: opened another account", name)
+		}
+	}
 	changed, err := s.ChangeKeystorePassword(ctx, stored, []byte("keystore password"), []byte("new password"), params, 65536)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.IDAccountFromKeystore(ctx, chain, changed, []byte("keystore password"), AccountOptions{}, 65536); errorCode(err) != "WrongPasswordOrCorrupt" {
-		t.Fatal("old password opened the changed keystore:", err)
-	}
+	open("changed, new password", changed, "new password", "")
+	open("changed, old password", changed, "keystore password", "WrongPasswordOrCorrupt")
 	again, err := s.ReencryptKeystore(ctx, changed, []byte("new password"), params, 65536)
 	if err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := s.IDAccountFromKeystore(ctx, chain, again, []byte("new password"), AccountOptions{}, 65536)
-	if err != nil || reopened.Address != direct.Address {
-		t.Fatal("re-encrypted keystore opened another account", err)
-	}
-	_ = reopened.Release(ctx)
-	_ = direct.Release(ctx)
+	open("re-encrypted, new password", again, "new password", "")
+	open("re-encrypted, old password", again, "keystore password", "WrongPasswordOrCorrupt")
 }
 
 // probePhrase is the 24-word phrase of the 32 bytes of sha256("a keystore entropy probe"), written
@@ -261,13 +292,19 @@ func TestKeystoreAccountLeavesNoPhraseOrSeed(t *testing.T) {
 	if !ok {
 		t.Fatal("no memory")
 	}
-	for name, secret := range map[string][]byte{
-		"phrase": []byte(probePhrase), "entropy": entropy[:], "password": []byte(password), "passphrase": []byte(passphrase),
-		"BIP39 seed": bip39Seed, "account seed": seed,
+	for _, secret := range []struct {
+		name  string
+		value []byte
+	}{
+		{"phrase", []byte(probePhrase)}, {"entropy", entropy[:]}, {"password", []byte(password)}, {"passphrase", []byte(passphrase)},
+		{"BIP39 seed", bip39Seed}, {"account seed", seed},
 	} {
-		for form, needle := range map[string][]byte{"raw": secret, "hex": []byte(hex.EncodeToString(secret))} {
-			if bytes.Contains(memory, needle) {
-				t.Fatalf("the %s remained in module memory (%s) after the account was released", name, form)
+		for _, needle := range []struct {
+			form  string
+			value []byte
+		}{{"raw", secret.value}, {"hex", []byte(hex.EncodeToString(secret.value))}} {
+			if bytes.Contains(memory, needle.value) {
+				t.Fatalf("the %s remained in module memory (%s) after the account was released", secret.name, needle.form)
 			}
 		}
 	}
