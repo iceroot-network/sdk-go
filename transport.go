@@ -76,8 +76,8 @@ type Transport struct {
 	next    time.Time
 }
 
-// NewTransport makes the transport of p's relays. A relay URL the core refuses is InvalidProfile
-// or InvalidArgument; a profile with no relay is NodeUnavailable.
+// NewTransport makes the transport of p's relays. A relay URL the core refuses is InvalidRequest;
+// a profile with no relay is NodeUnavailable.
 func (s *SDK) NewTransport(ctx context.Context, p Profile, o TransportOptions) (*Transport, error) {
 	if len(p.API.Relays) == 0 {
 		return nil, &Error{Code: "NodeUnavailable", Message: "profile has no relays"}
