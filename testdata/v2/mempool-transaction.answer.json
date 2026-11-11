@@ -1,0 +1,23 @@
+{
+  "transaction": {
+    "transaction_identifier": { "hash": "ab5de93e311dd1430b1c69616b8b693028ba985dcfaef649f9a8071256f3c378" },
+    "operations": [
+      { "operation_identifier": { "index": 0 }, "type": "FEE",
+        "account": { "address": "tice1wehryftvx7hd6wgmx846x6u562f4gq6lzeupy0uxvnasz0rnkujqg27fry" },
+        "amount": { "value": "-40562500000000000", "currency": { "symbol": "ROOT", "decimals": 18, "metadata": { "asset_id": "0000000000000000000000000000000000000000000000000000000000000000" } } } },
+      { "operation_identifier": { "index": 1 }, "type": "TRANSFER",
+        "account": { "address": "tice1wehryftvx7hd6wgmx846x6u562f4gq6lzeupy0uxvnasz0rnkujqg27fry" },
+        "amount": { "value": "-2500000000000000000", "currency": { "symbol": "ROOT", "decimals": 18, "metadata": { "asset_id": "0000000000000000000000000000000000000000000000000000000000000000" } } } },
+      { "operation_identifier": { "index": 2 }, "related_operations": [ { "index": 1 } ], "type": "TRANSFER",
+        "account": { "address": "tice1clkfm76tejny4mk93mwzu7pstkxtc90j6tcnsv0cwkz9tu9kn7nqz9jaye" },
+        "amount": { "value": "2500000000000000000", "currency": { "symbol": "ROOT", "decimals": 18, "metadata": { "asset_id": "0000000000000000000000000000000000000000000000000000000000000000" } } } }
+    ],
+    "metadata": {
+      "kind": "transaction", "format": 1, "type_group": 1, "type": 6, "type_name": "TRANSFER",
+      "nonce": "1", "sender": "tice1wehryftvx7hd6wgmx846x6u562f4gq6lzeupy0uxvnasz0rnkujqg27fry", "fee": "40562500000000000", "memo": "invoice 1042", "size": 5426,
+      "body": { "asset_id": "0000000000000000000000000000000000000000000000000000000000000000",
+                "outputs": [ { "amount": "2500000000000000000", "recipient": "tice1clkfm76tejny4mk93mwzu7pstkxtc90j6tcnsv0cwkz9tu9kn7nqz9jaye" } ] },
+      "witness": [ { "member": 0, "scheme": 2, "signature_length": 3309, "key_id": "fdd8a2856015d81b281ad3d413cc17b495756a22c2644ff89bd43b654957c3fa" } ]
+    }
+  }
+}

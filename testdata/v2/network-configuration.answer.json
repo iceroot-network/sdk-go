@@ -1,0 +1,24 @@
+{
+  "chain_id": 27668,
+  "network": "iceroot-devnet",
+  "hrp": "tice",
+  "epoch": "2026-01-01T00:00:00Z",
+  "epoch_unix": 1767225600,
+  "genesis_hash": "745c690eeb2919b8eb82643a220ac49d880e8765d9bc134aa88ca69e0c7d30eb",
+  "ceremony_id": "73d16725844d5b7a7233fa854731dacfffe49b0dfee39812dd0cf33f2c8258a1",
+  "token": { "symbol": "ROOT", "decimals": 18 },
+  "crypto": { "signature_scheme": "ml-dsa-65", "scheme_id": 2, "public_key_bytes": 1952, "signature_bytes": 3309, "address_bytes": 32 },
+  "milestones": [ { "height": 1, "fingerprint": "7417052ba07ce4d1357658b20ecb31213c400653b1a589023f422e5e21738d3f" } ],
+  "milestone": {
+    "activeValidators": 1,
+    "blockTime": 8,
+    "block.headerVersions": [ 1 ],
+    "transaction.formats": [ 1 ],
+    "feeBasisPoints": 9000,
+    "block.maxTransactions": 150,
+    "block.maxPayload": 4194304,
+    "block.maxTransactionBytes": 32768,
+    "dynamicFees.minFee": "31250000000000",
+    "donations": [ { "address": "tice1vpskycmyv4nxw6rfdf4kcmtwdac8zunnw36hvamc09a8klra0elsnp9sg8", "basisPoints": 500 } ]
+  }
+}
