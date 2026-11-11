@@ -158,6 +158,13 @@ the profile's relays and returns the answer (`NodeResponse`), keeping the bounds
 TypeScript clients keep. See [transport](docs/transport.md). See [runtime and secret
 handling](docs/memory.md) for memory limits, wiping and byte-based secret inputs.
 
+### Finality
+
+`IDChain.WaitFinal` waits until a transaction is final on a network that enforces finality, through a
+`Transport`; `SDK.FinalityCapabilities` reads the `finality` capability from a relay's
+`/finality/configuration` answer. A network that does not enforce finality ends the wait with
+`FinalityNotEnforced`, never as final. See [waiting for finality](docs/transport.md#waiting-for-finality).
+
 ## Custodian example
 
 `examples/custodian` derives an address pool for a chain from its network description without

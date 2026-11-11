@@ -37,3 +37,36 @@ caller to read:
   core keeps a node's text.
 - Wide integers in an answer are decimal strings or numbers: `DecodeJSON` reads them without
   rounding.
+
+## Waiting for finality
+
+A network can enforce finality: a block at or below the finalized height is never reverted. On such
+a network the status carries `metadata.finalized_height` and every transaction in a block carries
+`metadata.finalized`; a network that does not enforce finality has neither, and the SDK never
+supplies one (a missing `finalized` is not false, and never true).
+
+`IDChain.WaitFinal(ctx, transport, transaction, options)` waits until a transaction is final on the
+chain's network. The module holds the state of the wait and never waits itself: Go sends each request
+through the `Transport` (so the relay list, the pacing and the 429 backoff above apply), sleeps
+between two requests (`FinalityWaitOptions.Interval`, two seconds by default) and ends the wait
+with the context. The relay's configuration is read first and held to the chain, and a relay of
+another chain is `WrongChain`. Then the module names what to ask: the transaction in the pool, in its
+block (`/block/transaction`), and the finalized height (`/network/status`). Only the transaction's own
+view, read in its block, makes it final; the finalized height only says when to read it again.
+
+It returns a `FinalityResult`: `Final` with the `Block`, or the `Reason` the wait ended without that:
+`FinalityNotEnforced` (the network does not enforce finality) or `FinalityBlockUnknown`. The relay has
+no route from a transaction's id to its block, and the Go package has no client of the indexer, so a
+transaction the pool let go of before its block was known ends the wait with `FinalityBlockUnknown`:
+look the block up in an indexer and start again with `FinalityWaitOptions.Block`. An error that
+repeating the request does not mend is returned with its code (`Node`, with the node's own code in the
+details); a node that is syncing or unavailable is asked again. The flag is the relay's word, not a
+proof.
+
+The Go package types no more of the finality routes than this wait needs. The figures of
+`/finality/status`, `/finality/stall`, `/finality/validator`, `/finality/election` and
+`/finality/configuration` are read from the route's own JSON: send the specification's request
+(`POST`, a body with `network_identifier` and, for the validator, `validator_identifier`) through
+`Transport.Send`. `SDK.FinalityCapabilities(ctx, profile, configuration)` gives the profile's
+capabilities once the relay's `/finality/configuration` answer is read: `finality` is among them
+exactly when the answer says the rules are enforced. For now it is read from the relay's own answer.

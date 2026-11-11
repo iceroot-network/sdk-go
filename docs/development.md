@@ -39,6 +39,11 @@ artifacts built from the Rust checkout skip with a reason when their environment
 second `SDK_TYPESCRIPT_DIR`) and `TestSharedVectorRunners` (`SDK_VECTOR_MODULES` and
 `SDK_RUST_DIR`). A skipped test is not a pass: run the scripts below.
 
+The finality tests (`finality_test.go`) answer from `testdata/v2`: byte for byte copies of the recorded and
+hand-written answers of the Rust client (`crates/iceroot-sdk-api/tests/fixtures/v2` of sdk-rust, same file
+names), with a local relay and no network. They run on the embedded module, so rebuild it first when the
+Rust revision moved.
+
 The vector script compiles the Rust vector runners for `wasm32-wasip1` and runs their assertions
 with wazero. It includes the recovery phrase and keystore vectors, the vote selections and modes,
 and the chain's vectors and builder vectors. The runners read their vector files from
