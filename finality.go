@@ -148,7 +148,9 @@ func (c *IDChain) WaitFinal(ctx context.Context, t *Transport, transaction strin
 		if err = s.call(ctx, "idFinalityWaitFeed", answerArgs(started.Handle, response), &step); err != nil {
 			return FinalityResult{}, err
 		}
-		if step.Next != "ask" {
+		// The next turn of the loop ends the wait when the step is not a request, and when it needs the block
+		// that nothing here can say: no pause comes before that end.
+		if step.Next != "ask" || step.Want == "locate" {
 			continue
 		}
 		pause := interval

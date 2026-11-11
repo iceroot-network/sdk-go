@@ -207,6 +207,84 @@ func TestWaitFinalFromThePoolEndsWithTheBlockUnknownOnceThePoolLetsGo(t *testing
 	}
 }
 
+func TestWaitFinalSaysTheBlockIsUnknownWhenTheTransactionsBlockWasReplacedAndTheNodeHasOnlyTheOldOne(t *testing.T) {
+	s := testSDK(t)
+	relay := newFinRelay(t, map[string][]finRoute{
+		"/api/network/configuration": {{file: "network-configuration.answer.json"}},
+		"/api/block/transaction":     {{file: "error-block-not-found.answer.json", status: http.StatusNotFound}},
+		"/api/mempool/transaction":   {{file: "error-transaction-not-found.answer.json", status: http.StatusNotFound}},
+	})
+	chain, transport := finChain(t, s, relay)
+	var sleeps finSleeps
+	result, err := chain.WaitFinal(context.Background(), transport, finTx, FinalityWaitOptions{Block: &finTipBlock, Sleep: sleeps.sleep})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Final || result.Reason != FinalityBlockUnknown {
+		t.Fatalf("result %+v", result)
+	}
+	// The block is gone: the pool is asked, it has let go, and the wait ends without a pause after that answer.
+	if got := relay.asked(); !slices.Equal(got, []string{"/network/configuration", "/block/transaction", "/mempool/transaction"}) {
+		t.Fatalf("asked %v", got)
+	}
+	if !slices.Equal(sleeps.asked, []time.Duration{2 * time.Second}) {
+		t.Fatalf("slept %v", sleeps.asked)
+	}
+}
+
+func TestWaitFinalKeepsAskingWhileTheFinalizedHeightDoesNotMoveAndReleasesItsHandleWhenTheContextEnds(t *testing.T) {
+	s := testSDK(t)
+	relay := newFinRelay(t, map[string][]finRoute{
+		"/api/network/configuration": {{file: "network-configuration.answer.json"}},
+		"/api/block/transaction":     {{file: "block-transaction.pending.answer.json"}},
+		"/api/network/status":        {{file: "network-status.enforced.answer.json"}},
+	})
+	chain, transport := finChain(t, s, relay)
+	// A handle taken before and one after the wait show which handle the wait held.
+	start := func() uint32 {
+		var started struct {
+			Handle uint32 `json:"handle"`
+		}
+		args := map[string]any{"profile": chain.profile, "network": chain.Name, "transaction": finTx}
+		if err := s.call(context.Background(), "idFinalityWaitStart", args, &started); err != nil {
+			t.Fatal(err)
+		}
+		return started.Handle
+	}
+	before := start()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var slept []time.Duration
+	sleep := func(ctx context.Context, d time.Duration) error {
+		slept = append(slept, d)
+		if len(slept) == 3 {
+			cancel()
+		}
+		return ctx.Err()
+	}
+	_, err := chain.WaitFinal(ctx, transport, finTx, FinalityWaitOptions{Block: &finTipBlock, Sleep: sleep})
+	if err != context.Canceled {
+		t.Fatalf("error %v", err)
+	}
+	// The transaction's view, then the same finalized height asked for again after each pause until the
+	// context ended: the stall of the height never ends the wait by itself.
+	if got := relay.asked(); !slices.Equal(got, []string{"/network/configuration", "/block/transaction", "/network/status", "/network/status"}) {
+		t.Fatalf("asked %v", got)
+	}
+	if want := []time.Duration{2 * time.Second, 2 * time.Second, 2 * time.Second}; !slices.Equal(slept, want) {
+		t.Fatalf("slept %v", slept)
+	}
+	after := start()
+	if after != before+2 {
+		t.Fatalf("handles %d then %d: the wait did not take the one between", before, after)
+	}
+	var request NodeRequest
+	err = s.call(context.Background(), "idFinalityWaitRequest", map[string]any{"wait": before + 1}, &request)
+	if errorCode(err) != "InvalidArgument" {
+		t.Fatalf("the wait's handle is still held: %v", err)
+	}
+}
+
 func TestWaitFinalAskedAgainOnANodeThatIsSyncingAndEndedByAnErrorThatRepeatingDoesNotMend(t *testing.T) {
 	s := testSDK(t)
 	relay := newFinRelay(t, map[string][]finRoute{
