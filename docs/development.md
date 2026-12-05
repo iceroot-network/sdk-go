@@ -18,9 +18,10 @@ CC_wasm32_wasip1=clang-16 AR_wasm32_wasip1=llvm-ar-16 scripts/build-wasm.sh
 ```
 
 The script optimizes for size, enables LTO, strips symbols and remaps source paths.
-It updates the module, checksum and source revision. It builds the production module without
-test features. A checkout with uncommitted changes gets a modified source marker, which CI refuses.
-Deterministic test artifacts stay under `.build`.
+It builds from the checked-out commit in a scratch directory under `.build` and applies the
+transaction dispatch in `internal/wasm` to the copy. It updates the module, checksum and
+source revision. The production module builds without test features. Build outputs and
+deterministic test artifacts stay under `.build`.
 
 ## Checks
 
@@ -42,7 +43,8 @@ second `SDK_TYPESCRIPT_DIR`) and `TestSharedVectorRunners` (`SDK_VECTOR_MODULES`
 The finality tests (`finality_test.go`) answer from `testdata/v2`: byte for byte copies of the recorded and
 hand-written answers of the Rust client (`crates/iceroot-sdk-api/tests/fixtures/v2` of sdk-rust, same file
 names), with a local relay and no network. They run on the embedded module, so rebuild it first when the
-Rust revision moved.
+Rust revision moved. The wallet drafts also replay the frozen transaction and name signatures
+in [testdata/vectors](../testdata/vectors/README.md).
 
 The vector script compiles the Rust vector runners for `wasm32-wasip1` and runs their assertions
 with wazero. It includes the recovery phrase and keystore vectors, the vote selections and modes,

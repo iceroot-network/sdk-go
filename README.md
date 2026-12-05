@@ -8,10 +8,9 @@ IceRoot chain from Go, with an embedded WebAssembly core.
 This SDK is in early development and has no tagged release yet. It speaks the IceRoot chain's own
 formats: ML-DSA-65 keys derived from a recovery phrase or a seed, Bech32m addresses (`tice` on a
 test network, `ice` on the main network), message signatures and the sign-in message of version
-2. It has no transaction builder and no client of the node API yet: the TypeScript and Rust SDKs
-have them (see the Rust SDK and the TypeScript SDK below). It does carry the transport that such a
-client sends its requests through (see Transport). Use `Capabilities` to check what a profile
-supports.
+2. Build and sign wallet transactions through the same embedded core. The package provides a
+transport for relay requests and a client for waiting on finality. Use `Capabilities` to check
+what a profile supports.
 
 ## Install
 
@@ -145,6 +144,33 @@ the network's name and the times, and refuses with `InvalidSignIn` and a reason 
 message again and verifies the signature with `VerifySignIn`. `ParseSignIn` and `VerifySignIn`
 require every field of the expected values (`Origin`, `PublicKey` and `Address`) and refuse an
 empty one with `InvalidArgument` before any check.
+
+### Wallet transactions
+
+| Method on `IDChain` | Operation |
+| --- | --- |
+| `DraftTransfer` | Send ROOT to 1 to 256 recipients. |
+| `DraftAssetTransfer` | Send an asset to 1 to 256 recipients. The fee is in ROOT. |
+| `DraftBurn` | Burn ROOT. |
+| `DraftVote` | Set validator vote weights in basis points or withdraw a vote with an empty list. |
+| `DraftNameRegister` | Register a name. |
+| `DraftNameAuthorization` | Grant a claimant permission to claim a name. |
+| `DraftNameClaim` | Claim a name with the holder's signed permission. |
+
+Transfer and burn amounts are decimal strings in base units. Review an `IDDraft.Preview` before
+calling `Sign` with the selected members' `IDAccount` handles. `Attach` accepts separately
+collected witness entries. The signed transaction's `Bytes` are ready to submit through the
+relay transport. Release each draft after use.
+
+Review the preview from `DraftNameAuthorization` and call `SignNameAuthorization` with the
+holder's SDK keys. Send the returned fields to the claimant, who passes them to `DraftNameClaim`
+with the holder's current nonce and the next block height. The claimant uses a fresh account
+and signs the claim through the SDK.
+
+Supply the relay's configuration in `IDDraftOptions` to read the current name and asset rules
+and check the chain. Supply the same relay's network fees answer to use the next block's fees.
+Offline drafts default to the first milestone. Set `Assets` for an offline draft on a chain
+where the asset release is active.
 
 ### Votes
 
