@@ -89,6 +89,11 @@ separate instances allow parallel signing. A cancelled or trapped core call clos
 
 ### Profiles and chains
 
+`NetworkPresets()["devnet"].Profile()` provides the DNS profile for chain 27668 and the `tice`
+address prefix. It uses port 27669 for the relay and 27670 for the indexer on
+`http://api-devnet.iceroot.com`. The HTTPS testnet (17668, `tice`) and mainnet (7668, `ice`)
+presets report `InvalidProfile` until launch.
+
 `IDDevnet`, `NewIDDevnet`: the profile of a local or private devnet in the chain's formats, with
 its relays and, when given, its indexer and the chain id and genesis hash it pins.
 `SDK.LoadIDChain` reads a network description (`network.json`) strictly and checks it against the
@@ -200,4 +205,4 @@ Open pull requests against `dev`.
 
 ## Licence
 
-Licensed under Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+Licensed under [Apache-2.0](LICENSE). See [NOTICE](NOTICE) for the full Heartwood Core notice and its Solar Core credit.
