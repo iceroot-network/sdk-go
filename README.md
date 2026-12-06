@@ -89,9 +89,10 @@ separate instances allow parallel signing. A cancelled or trapped core call clos
 ### Profiles and chains
 
 `NetworkPresets()["devnet"].Profile()` provides the DNS profile for chain 27668 and the `tice`
-address prefix. It uses port 27669 for the relay and 27670 for the indexer on
-`http://api-devnet.iceroot.com`. The HTTPS testnet (17668, `tice`) and mainnet (7668, `ice`)
-presets report `InvalidProfile` until launch.
+address prefix. It reaches the relay at `https://api-devnet.iceroot.com/api` and the indexer at
+`https://api-devnet.iceroot.com/indexer/api`. The testnet (17668, `tice`) and mainnet (7668,
+`ice`) presets have the same layout on `api-testnet.iceroot.com` and `api-mainnet.iceroot.com`
+and report `InvalidProfile` until launch.
 
 `IDDevnet`, `NewIDDevnet`: the profile of a local or private devnet in the chain's formats, with
 its relays and, when given, its indexer and the chain id and genesis hash it pins.

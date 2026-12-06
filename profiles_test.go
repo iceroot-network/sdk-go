@@ -12,8 +12,8 @@ func TestNetworkPresets(t *testing.T) {
 		t.Fatal(err)
 	}
 	if devnet.Chain != (ChainIdentity{ChainID: "27668", Hrp: "tice"}) ||
-		len(devnet.API.Relays) != 1 || devnet.API.Relays[0] != "http://api-devnet.iceroot.com:27669/api" ||
-		devnet.API.Indexer != "http://api-devnet.iceroot.com:27670/api" {
+		len(devnet.API.Relays) != 1 || devnet.API.Relays[0] != "https://api-devnet.iceroot.com/api" ||
+		devnet.API.Indexer != "https://api-devnet.iceroot.com/indexer/api" {
 		t.Fatalf("devnet = %+v", devnet)
 	}
 	for _, want := range []struct{ id, base, chain, prefix string }{
@@ -23,7 +23,7 @@ func TestNetworkPresets(t *testing.T) {
 		t.Run(want.id, func(t *testing.T) {
 			preset := presets[want.id]
 			if preset.BaseURL != want.base || preset.Chain.ChainID != want.chain || preset.Chain.Hrp != want.prefix ||
-				preset.Relay != (PresetEndpoint{}) || preset.Indexer != (PresetEndpoint{}) {
+				preset.Relay != (PresetEndpoint{Path: "/api"}) || preset.Indexer != (PresetEndpoint{Path: "/indexer/api"}) {
 				t.Fatalf("preset = %+v", preset)
 			}
 			if _, err := preset.Profile(); errorCode(err) != "InvalidProfile" {

@@ -2,8 +2,9 @@ package iceroot
 
 import "strconv"
 
-// PresetEndpoint locates an API on a preset's base URL. A port uses /api. Zero Port
-// and empty Path mark an endpoint whose location has yet to be published.
+// PresetEndpoint locates an API on a preset's base URL. A Path is appended to the base URL
+// (the HTTPS edge on port 443); a Port is used with /api on the base URL. Zero Port and
+// empty Path mark an endpoint whose location has yet to be published.
 type PresetEndpoint struct {
 	Port uint16
 	Path string
@@ -23,16 +24,18 @@ type NetworkPreset struct {
 func NetworkPresets() map[string]NetworkPreset {
 	return map[string]NetworkPreset{
 		"devnet": {
-			ID: "devnet", BaseURL: "http://api-devnet.iceroot.com",
-			Relay: PresetEndpoint{Port: 27669}, Indexer: PresetEndpoint{Port: 27670},
+			ID: "devnet", BaseURL: "https://api-devnet.iceroot.com",
+			Relay: PresetEndpoint{Path: "/api"}, Indexer: PresetEndpoint{Path: "/indexer/api"},
 			Chain: ChainIdentity{ChainID: "27668", Hrp: "tice"}, Live: true,
 		},
 		"testnet": {
 			ID: "testnet", BaseURL: "https://api-testnet.iceroot.com",
+			Relay: PresetEndpoint{Path: "/api"}, Indexer: PresetEndpoint{Path: "/indexer/api"},
 			Chain: ChainIdentity{ChainID: "17668", Hrp: "tice"},
 		},
 		"mainnet": {
 			ID: "mainnet", BaseURL: "https://api-mainnet.iceroot.com",
+			Relay: PresetEndpoint{Path: "/api"}, Indexer: PresetEndpoint{Path: "/indexer/api"},
 			Chain: ChainIdentity{ChainID: "7668", Hrp: "ice"},
 		},
 	}
