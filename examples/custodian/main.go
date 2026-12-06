@@ -33,6 +33,9 @@ func run(args []string, env func(string) string, out io.Writer) error {
 	if *count > 10000 {
 		return fmt.Errorf("count exceeds 10000")
 	}
+	if *index > 1<<31-1 {
+		return fmt.Errorf("index exceeds 2^31 - 1")
+	}
 	phrase := env("ICEROOT_PHRASE")
 	if phrase == "" {
 		return fmt.Errorf("set ICEROOT_PHRASE to an existing recovery phrase")
@@ -66,9 +69,6 @@ func run(args []string, env func(string) string, out io.Writer) error {
 	}
 	if *message == "" {
 		return nil
-	}
-	if *index > 1<<31-1 {
-		return fmt.Errorf("index exceeds 2^31 - 1")
 	}
 	// A service applies its approval policy to this exact text before it signs. The core wipes the
 	// bytes it is given, but []byte(phrase) is a copy: the Go string read from the environment stays in

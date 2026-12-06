@@ -93,6 +93,7 @@ func TestTheExampleAsksForItsInputs(t *testing.T) {
 		"no network":   {nil, map[string]string{"ICEROOT_PHRASE": phrase}},
 		"no phrase":    {[]string{"-network", network}, nil},
 		"huge pool":    {[]string{"-network", network, "-count", "10001"}, map[string]string{"ICEROOT_PHRASE": phrase}},
+		"huge index":   {[]string{"-network", network, "-index", "2147483648", "-sign", "x"}, map[string]string{"ICEROOT_PHRASE": phrase}},
 		"no such file": {[]string{"-network", filepath.Join(t.TempDir(), "missing.json")}, map[string]string{"ICEROOT_PHRASE": phrase}},
 	} {
 		var out bytes.Buffer
