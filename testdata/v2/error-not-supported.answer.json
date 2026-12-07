@@ -1,0 +1,8 @@
+{
+  "code": 5003,
+  "message": "not_supported",
+  "retriable": false,
+  "details": {
+    "served_by": "indexer"
+  }
+}

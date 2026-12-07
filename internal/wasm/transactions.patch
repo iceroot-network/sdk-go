@@ -1,0 +1,30 @@
+--- a/crates/iceroot-sdk-ffi/src/id.rs
++++ b/crates/iceroot-sdk-ffi/src/id.rs
+@@ -37,12 +37,17 @@
+     bytes, field, number, optional_number, parsed, profile, raw, secret_bytes, secret_text, text,
+ };
+
+-/// The chains and ML-DSA-65 keys of a session, by handle.
++#[path = "id_transactions.rs"]
++mod id_transactions;
++
++/// The chains, keys and drafts of a session, by handle.
+ #[derive(Default)]
+ pub(crate) struct IdState {
+     keys: BTreeMap<u32, IdKey>,
+     chains: BTreeMap<u32, IdChainHandle>,
+     waits: BTreeMap<u32, WaitEntry>,
++    drafts: BTreeMap<u32, iceroot_sdk_bindings::id::build::Draft>,
++    authorizations: BTreeMap<u32, (u32, iceroot_sdk_bindings::id::build::Authorization)>,
+     next: u32,
+ }
+
+@@ -252,7 +257,7 @@
+                 let with = profile_with_finality(&profile(v)?, text(v, "configuration")?)?;
+                 Ok(json!({"capabilities": iceroot_sdk_bindings::profile::capabilities(&with)}))
+             }
+-            _ => Err(BindingError::argument("unknown operation")),
++            _ => self.transaction_call(op, v),
+         }
+     }
+ }

@@ -1,0 +1,7 @@
+{
+  "current_block_identifier": { "index": 2, "hash": "a6e1edb0c522f458fa609ad9d1c8afbc3690da80b37ff91f383bbfbf6d48ccbe" },
+  "current_block_timestamp": 1767225608000,
+  "genesis_block_identifier": { "index": 1, "hash": "745c690eeb2919b8eb82643a220ac49d880e8765d9bc134aa88ca69e0c7d30eb" },
+  "sync_status": { "current_index": 2, "target_index": 2, "stage": "idle", "synced": true },
+  "metadata": { "chain_id": 27668, "protocol_version": 1, "software_version": "0.1.0", "round": 2, "seats": 1 }
+}

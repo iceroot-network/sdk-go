@@ -1,0 +1,16 @@
+{
+  "block_identifier": { "index": 2, "hash": "a6e1edb0c522f458fa609ad9d1c8afbc3690da80b37ff91f383bbfbf6d48ccbe" },
+  "timestamp": 1767225608000,
+  "fees": {
+    "min_fee": "31250000000000",
+    "witness_allowance": { "ml-dsa-65": 3000 },
+    "fee_basis_points": 9000,
+    "burn_minimum": "20000000000000000",
+    "add_on_bytes": {
+      "GENESIS_ISSUE": 0, "SECOND_KEY_REGISTER": 99, "VALIDATOR_REGISTER": 8000000, "TRANSFER": 85,
+      "VALIDATOR_RESIGN": 0, "BURN": 0, "VOTE": 98, "KEY_ROTATE": 99, "VALIDATOR_UPDATE": 0,
+      "MULTISIG_REGISTER": 16, "NAME_REGISTER": 4000000, "NAME_CLAIM": 4000000, "SHARE_DECLARE": 800000
+    }
+  },
+  "estimates": [ { "operation": "TRANSFER", "size": 5426, "signatures": 1, "fee_units": 1298, "fee": "40562500000000000" } ]
+}

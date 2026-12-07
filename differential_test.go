@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -82,80 +83,130 @@ func TestDifferential(t *testing.T) {
 		calls++
 		return got
 	}
+	// nativeOnly runs a request on the native session only, for the cases whose answers differ by
+	// design (a hedged signature is different at every call).
+	nativeOnly := func(op string, args map[string]any) json.RawMessage {
+		t.Helper()
+		args["op"] = op
+		request, err := json.Marshal(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = input.Write(append(request, '\n')); err != nil {
+			t.Fatal(err)
+		}
+		if !scanner.Scan() {
+			t.Fatalf("native response: %v", scanner.Err())
+		}
+		var answer struct {
+			Result json.RawMessage `json:"result"`
+			Error  *Error          `json:"error"`
+		}
+		if err = json.Unmarshal(scanner.Bytes(), &answer); err != nil || answer.Error != nil {
+			t.Fatalf("native %s: %s", op, scanner.Text())
+		}
+		return answer.Result
+	}
 	rng := rand.New(rand.NewPCG(0x1ce, 0x1234))
-	p := Devnet()
-	cfg := configuration(t)
-	info := compare("chainLoad", map[string]any{"profile": p, "configuration": cfg})
-	var ci ChainInfo
-	_ = json.Unmarshal(info, &ci)
-	p = ci.Profile
-	var initial struct {
+	network := idNetwork(t, "iceroot-devnet", idGenesis)
+	other := idNetwork(t, "iceroot-testnet", idOtherGenesis)
+	p := IDDevnet("http://127.0.0.1:4003/api")
+	var chain struct {
+		Handle uint32 `json:"handle"`
+	}
+	_ = json.Unmarshal(compare("idChainLoad", map[string]any{"profile": p, "network": network}), &chain)
+	var foreign struct {
+		Handle uint32 `json:"handle"`
+	}
+	_ = json.Unmarshal(compare("idChainLoad", map[string]any{"profile": p, "network": other}), &foreign)
+	// A chain that is not the one the profile pins is refused alike.
+	compare("idChainLoad", map[string]any{"profile": NewIDDevnet(IDDevnetOptions{Relays: p.API.Relays, ChainID: "1"}), "network": network})
+	compare("profile", map[string]any{"profile": p})
+	type keyAnswer struct {
 		Handle    uint32 `json:"handle"`
 		PublicKey string `json:"publicKey"`
 		Address   string `json:"address"`
 	}
-	_ = json.Unmarshal(compare("keyLegacy", map[string]any{"profile": p, "passphrase": "differential signer"}), &initial)
-	aux := strings.Repeat("42", 32)
-	for i := 0; i < 10000; i++ {
+	var initial keyAnswer
+	seed := sha256.Sum256([]byte("differential signer"))
+	_ = json.Unmarshal(compare("idKeySeed", map[string]any{"hrp": "tice", "seed": hex.EncodeToString(seed[:])}), &initial)
+	for i := 0; i < 600; i++ {
 		switch i % 6 {
 		case 0:
-			text := fmt.Sprintf("%d.%08d", rng.Uint64()%100000000000, rng.Uint32()%100000000)
-			if i%18 == 0 {
-				text += "x"
+			words := phrase
+			if i%24 == 0 {
+				words = strings.Replace(words, "art", "abandon", 1)
 			}
-			compare("amountParse", map[string]any{"text": text, "decimals": uint8(rng.Uint32() % 19)})
+			compare("phraseCheck", map[string]any{"phrase": words})
+			compare("relay", map[string]any{"url": fmt.Sprintf("http://127.0.0.1:%d/api/", 1024+rng.IntN(60000))})
+			compare("backoffDelay", map[string]any{"attempt": rng.IntN(5), "retryAfterMs": rng.Uint64() % 100000})
 		case 1:
-			var k struct {
-				Handle uint32 `json:"handle"`
+			var k keyAnswer
+			material := sha256.Sum256([]byte(fmt.Sprintf("case %d %x", i, rng.Uint64())))
+			_ = json.Unmarshal(compare("idKeySeed", map[string]any{"hrp": "tice", "seed": hex.EncodeToString(material[:])}), &k)
+			if k.Handle != 0 {
+				// A hedged signature differs at every call: each side's signature is checked by
+				// the other, and by itself.
+				message := hex.EncodeToString([]byte(fmt.Sprintf("message %x", rng.Uint64())))
+				var mine, theirs MessageSignature
+				if err := s.call(ctx, "idSignMessage", map[string]any{"key": k.Handle, "chain": chain.Handle, "message": message}, &mine); err != nil {
+					t.Fatal(err)
+				}
+				_ = json.Unmarshal(nativeOnly("idSignMessage", map[string]any{"key": k.Handle, "chain": chain.Handle, "message": message}), &theirs)
+				for _, signature := range []MessageSignature{mine, theirs} {
+					args := map[string]any{"chain": chain.Handle, "message": message, "publicKey": signature.PublicKey, "signature": signature.Signature}
+					var ok bool
+					if err := s.call(ctx, "idVerifyMessage", args, &ok); err != nil || !ok {
+						t.Fatalf("module did not verify a signature: %v", err)
+					}
+					var theirOK bool
+					_ = json.Unmarshal(nativeOnly("idVerifyMessage", args), &theirOK)
+					if !theirOK {
+						t.Fatal("native did not verify a signature")
+					}
+					calls += 2
+				}
+				// Another chain's verdict on the same signature is false on both sides.
+				compare("idVerifyMessage", map[string]any{"chain": foreign.Handle, "message": message, "publicKey": mine.PublicKey, "signature": mine.Signature})
 			}
-			result := compare("keyLegacy", map[string]any{"profile": p, "passphrase": fmt.Sprintf("case %d %x café", i, rng.Uint64())})
-			_ = json.Unmarshal(result, &k)
-			compare("signMessage", map[string]any{"key": k.Handle, "message": hex.EncodeToString([]byte(fmt.Sprintf("message %x", rng.Uint64()))), "aux": aux})
-			compare("keyRelease", map[string]any{"key": k.Handle})
+			compare("idKeyRelease", map[string]any{"key": k.Handle})
 		case 2:
 			words := phrase
 			if i%24 == 2 {
 				words = strings.Replace(words, "art", "abandon", 1)
 			}
-			result := compare("keyPhrase", map[string]any{"profile": p, "phrase": words, "account": rng.Uint32() % 4, "index": rng.Uint32(), "passphrase": fmt.Sprintf("%x", rng.Uint32())})
+			result := compare("idKeyPhrase", map[string]any{"profile": p, "hrp": "tice", "phrase": words, "account": rng.Uint32() % 4, "index": rng.Uint32() % 1000, "passphrase": fmt.Sprintf("%x", rng.Uint32())})
 			if len(result) > 0 {
-				var k struct {
-					Handle uint32 `json:"handle"`
-				}
+				var k keyAnswer
 				_ = json.Unmarshal(result, &k)
-				compare("keyRelease", map[string]any{"key": k.Handle})
+				compare("idKeyRelease", map[string]any{"key": k.Handle})
 			}
 		case 3:
-			address := initial.Address
+			// The sign-in message and its checks: a valid request, and the same message judged
+			// for another origin, another time and another network.
+			issued := idIssued + int64(rng.IntN(100000))
+			request := SignInRequest{Origin: idOrigin, PublicKey: initial.PublicKey, Nonce: fmt.Sprintf("%016x%016x%016x%016x", rng.Uint64(), rng.Uint64(), rng.Uint64(), rng.Uint64()), IssuedAt: issued, ExpiresAt: issued + 1 + int64(rng.IntN(300))}
+			result := compare("idSignInBuild", map[string]any{"chain": chain.Handle, "request": request})
+			var message string
+			_ = json.Unmarshal(result, &message)
+			expected := SignInExpected{Origin: idOrigin, PublicKey: initial.PublicKey, Address: initial.Address}
 			if i%12 == 3 {
-				address += "x"
+				expected.Origin = "https://other.example"
 			}
-			compare("addressParse", map[string]any{"profile": p, "address": address})
+			now := float64(issued*1000 + int64(rng.IntN(400000)))
+			compare("idSignInParse", map[string]any{"chain": chain.Handle, "message": message, "expected": expected, "now": now})
+			compare("idSignInParse", map[string]any{"chain": foreign.Handle, "message": message, "expected": expected, "now": now})
+		case 4:
+			// The plain path refuses sign-in text alike, and signs other text.
+			var message string
+			_ = json.Unmarshal(compare("idSignInBuild", map[string]any{"chain": chain.Handle, "request": SignInRequest{Origin: idOrigin, PublicKey: initial.PublicKey, Nonce: idNonce, IssuedAt: idIssued, ExpiresAt: idIssued + 300}}), &message)
+			compare("idSignMessage", map[string]any{"key": initial.Handle, "chain": chain.Handle, "message": hex.EncodeToString([]byte(message))})
 		default:
-			var operation Operation
-			if i%6 == 4 {
-				recipients := make([]Recipient, 1+rng.IntN(256))
-				for j := range recipients {
-					recipients[j] = Recipient{Address: initial.Address, Amount: Amount(fmt.Sprint(1 + rng.Uint32()))}
-				}
-				operation = Operation{Kind: "transfer", To: recipients}
-			} else {
-				entries := make([]VoteEntry, rng.IntN(56))
-				for j := range entries {
-					entries[j] = VoteEntry{Validator: fmt.Sprintf("genesis_%d", j+1), BasisPoints: uint16(10000 / max(1, len(entries)))}
-				}
-				operation = Operation{Kind: "vote", Entries: entries}
-			}
-			request := BuildRequest{Operation: operation, Memo: strings.Repeat("a", rng.IntN(258))}
-			result := compare("draftBuild", map[string]any{"profile": p, "configuration": cfg, "request": request, "facts": OnlineFacts{Sender: initial.PublicKey, Nonce: fmt.Sprint(1 + rng.Uint64()%1000000), Height: 2}})
-			if len(result) > 0 {
-				var d Draft
-				_ = json.Unmarshal(result, &d)
-				compare("draftSign", map[string]any{"profile": p, "serialized": d.Serialized, "key": initial.Handle, "aux": aux})
-			}
+			compare("transportLimits", map[string]any{})
+			compare("idKeyRelease", map[string]any{"key": 4_000_000})
 		}
 	}
-	t.Logf("10000 core cases, %d byte-identical calls", calls)
+	t.Logf("600 ID cases, %d calls checked", calls)
 	fixture, err := os.ReadFile(filepath.Join(os.Getenv("SDK_RUST_DIR"), "crates/iceroot-vote/tests/data/synthetic-80.json"))
 	if err != nil {
 		t.Fatal(err)

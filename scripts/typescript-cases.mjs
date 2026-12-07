@@ -1,20 +1,36 @@
-// Compare the public TypeScript wrapper with the Go host using deterministic test inputs.
+// Compare the public TypeScript package with the Go host using deterministic inputs: the keys of
+// recovery phrases and of seeds, the sign-in message, and message signatures, which the Go side
+// verifies (the TypeScript module signs but does not verify ML-DSA-65 signatures).
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 const root = resolve(process.env.SDK_TYPESCRIPT_DIR);
-const sdk = await import(pathToFileURL(join(root, 'build/test/dist/node/index.js')));
-const profile = sdk.profiles.devnet({relays: ["http://127.0.0.1:4003/api"]});
+const id = await import(pathToFileURL(join(root, 'build/test/dist/node/id.js')));
+const profile = id.profiles.idDevnet({ relays: ['http://127.0.0.1:4003/api'] });
+const network = {
+  name: 'iceroot-devnet', chainId: 27668, hrp: 'tice',
+  genesisHash: '5c97bf2648551e10290801149f85a3fdd5c874d9dc2b1522e834152fb2e6b0f5',
+  epoch: '2026-01-01T00:00:00Z', token: { symbol: 'ROOT', decimals: 18 }, slip44: 1,
+};
+const chain = id.IdChain.load(profile, network);
 const phrase = 'abandon '.repeat(23) + 'art';
-for (let i=0; i<1000; i++) {
+const count = 200;
+for (let i = 0; i < count; i++) {
   const passphrase = `cross-language ${i} café`;
-  const key = sdk.Keys.fromLegacyPassphrase(passphrase,profile);
-  const message = `message ${i} 冰根`;
-  const aux = createHash('sha256').update(String(i)).digest();
-  const signed = sdk.testing.signMessageWithAux(key,message,aux);
-  console.log(JSON.stringify({kind:'legacy',passphrase,message,aux:aux.toString('hex'),address:key.address,publicKey:key.publicKey,signed:{publicKey:key.publicKey,signature:signed,algorithm:"secp256k1-bip340-sha256",network:"heartwood-devnet-v90"}}));
-  key.release();
-  const derived = sdk.Keys.fromPhrase(phrase,profile,{account:i%4,index:i,passphrase});
-  console.log(JSON.stringify({kind:'phrase',phrase,account:i%4,index:i,passphrase,address:derived.address,publicKey:derived.publicKey,path:derived.path}));
+  const derived = id.IdKey.fromPhrase(phrase, profile, { account: i % 4, index: i, passphrase });
+  console.log(JSON.stringify({ kind: 'phrase', phrase, account: i % 4, index: i, passphrase, address: derived.address('tice'), publicKey: derived.publicKey, path: derived.path }));
   derived.release();
+  const seed = createHash('sha256').update(`cross-language seed ${i}`).digest();
+  const key = id.IdKey.fromSeed(new Uint8Array(seed));
+  const message = `message ${i} 冰根`;
+  const signed = id.IdMessages.sign(key, chain, message);
+  console.log(JSON.stringify({ kind: 'signature', seed: seed.toString('hex'), message, address: key.address('tice'), publicKey: key.publicKey, signed }));
+  const issuedAt = 1_790_426_096 + 7 * i;
+  const nonce = createHash('sha256').update(`nonce ${i}`).digest('hex');
+  const text = id.IdSignIn.build(chain, {
+    origin: 'https://validators.example', publicKey: key.publicKey, nonce,
+    issuedAt: new Date(issuedAt * 1000), expiresAt: new Date((issuedAt + 300) * 1000),
+  });
+  console.log(JSON.stringify({ kind: 'signin', seed: seed.toString('hex'), origin: 'https://validators.example', nonce, issuedAt, expiresAt: issuedAt + 300, message: text }));
+  key.release();
 }

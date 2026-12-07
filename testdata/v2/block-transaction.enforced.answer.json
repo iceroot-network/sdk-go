@@ -1,0 +1,78 @@
+{
+  "transaction": {
+    "transaction_identifier": {
+      "hash": "11d2fd5720628553308b0008d5b4b746246847f1e2426da7161a0a7887ef266c"
+    },
+    "operations": [
+      {
+        "operation_identifier": {
+          "index": 0
+        },
+        "type": "GENESIS_ISSUE",
+        "status": "SUCCESS",
+        "account": {
+          "address": "tice1wehryftvx7hd6wgmx846x6u562f4gq6lzeupy0uxvnasz0rnkujqg27fry"
+        },
+        "amount": {
+          "value": "60000000000000000000000000",
+          "currency": {
+            "symbol": "ROOT",
+            "decimals": 18,
+            "metadata": {
+              "asset_id": "0000000000000000000000000000000000000000000000000000000000000000"
+            }
+          }
+        }
+      },
+      {
+        "operation_identifier": {
+          "index": 1
+        },
+        "type": "GENESIS_ISSUE",
+        "status": "SUCCESS",
+        "account": {
+          "address": "tice1clkfm76tejny4mk93mwzu7pstkxtc90j6tcnsv0cwkz9tu9kn7nqz9jaye"
+        },
+        "amount": {
+          "value": "40000000000000000000000000",
+          "currency": {
+            "symbol": "ROOT",
+            "decimals": 18,
+            "metadata": {
+              "asset_id": "0000000000000000000000000000000000000000000000000000000000000000"
+            }
+          }
+        }
+      }
+    ],
+    "metadata": {
+      "kind": "transaction",
+      "position": 0,
+      "format": 1,
+      "type_group": 0,
+      "type": 0,
+      "type_name": "GENESIS_ISSUE",
+      "nonce": "0",
+      "sender": "tice1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq6mcvt",
+      "fee": "0",
+      "memo": "",
+      "size": 197,
+      "body": {
+        "asset_id": "0000000000000000000000000000000000000000000000000000000000000000",
+        "records": [
+          {
+            "recipient": "tice1wehryftvx7hd6wgmx846x6u562f4gq6lzeupy0uxvnasz0rnkujqg27fry",
+            "amount": "60000000000000000000000000"
+          },
+          {
+            "recipient": "tice1clkfm76tejny4mk93mwzu7pstkxtc90j6tcnsv0cwkz9tu9kn7nqz9jaye",
+            "amount": "40000000000000000000000000"
+          }
+        ]
+      },
+      "witness": [],
+      "confirmations": 2,
+      "finalized": true
+    }
+  }
+}

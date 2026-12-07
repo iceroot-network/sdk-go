@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"sort"
 
 	"github.com/tetratelabs/wazero"
@@ -54,12 +55,16 @@ type SDK struct {
 // New loads the embedded core. Close the SDK after releasing its accounts.
 func New(ctx context.Context) (*SDK, error) { return newSDK(ctx, core) }
 func newSDK(ctx context.Context, wasm []byte) (*SDK, error) {
+	return newSDKWithRandom(ctx, wasm, rand.Reader)
+}
+
+func newSDKWithRandom(ctx context.Context, wasm []byte, randomness io.Reader) (*SDK, error) {
 	r := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().WithMemoryLimitPages(8192).WithCloseOnContextDone(true).WithCompilationCache(compiledCache))
 	if _, err := wasi_snapshot_preview1.Instantiate(ctx, r); err != nil {
 		_ = r.Close(ctx)
 		return nil, err
 	}
-	m, err := r.InstantiateWithConfig(ctx, wasm, wazero.NewModuleConfig().WithName("").WithStartFunctions().WithRandSource(rand.Reader))
+	m, err := r.InstantiateWithConfig(ctx, wasm, wazero.NewModuleConfig().WithName("").WithStartFunctions().WithRandSource(randomness))
 	if err != nil {
 		_ = r.Close(ctx)
 		return nil, fmt.Errorf("load core: %w", err)

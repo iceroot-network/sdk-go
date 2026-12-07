@@ -10,7 +10,6 @@ beside this repository, or set `SDK_RUST_DIR` to its checkout.
 Use the Rust checkout's pinned Rust 1.98.0 toolchain and lockfile, plus clang and llvm-ar
 with WebAssembly support, and the WASI C headers (the `wasi-libc` package on Debian and Ubuntu).
 CI uses clang 16 and llvm-ar 16 for the artifact rebuild.
-The classical core compiles libsecp256k1 from C when building the artifact.
 Go applications can still build with `CGO_ENABLED=0`.
 
 ```sh
@@ -19,9 +18,10 @@ CC_wasm32_wasip1=clang-16 AR_wasm32_wasip1=llvm-ar-16 scripts/build-wasm.sh
 ```
 
 The script optimizes for size, enables LTO, strips symbols and remaps source paths.
-It updates the module, checksum and source revision. It builds the production module without
-test features. A checkout with uncommitted changes gets a modified source marker, which CI refuses.
-Deterministic-signature test artifacts stay under `.build`.
+It builds from the checked-out commit in a scratch directory under `.build` and applies the
+transaction dispatch in `internal/wasm` to the copy. It updates the module, checksum and
+source revision. The production module builds without test features. Build outputs and
+deterministic test artifacts stay under `.build`.
 
 ## Checks
 
@@ -33,33 +33,34 @@ scripts/test-cross-language.sh
 python3 scripts/notice.py --check
 ```
 
-Go tests cover the embedded module, portable drafts, signing, memory erasure, keystores,
-transport behavior and finality refusal. The vector script compiles the Rust vector runners
-for `wasm32-wasip1` and runs their assertions with wazero. It includes core and keystore
-vectors, vote selections, vote modes and node API fixtures. The runners retain their explicit
-skip rules for operations outside the SDK.
+Go tests cover the embedded module, the chain's keys, messages and sign-in, memory erasure,
+keystores, the vote library, the transport and the custodian example. The tests that need
+artifacts built from the Rust checkout skip with a reason when their environment is not set:
+`TestDifferential` and `TestTypeScriptParity` (`SDK_NATIVE_JSON`, `SDK_TEST_WASM`, and for the
+second `SDK_TYPESCRIPT_DIR`) and `TestSharedVectorRunners` (`SDK_VECTOR_MODULES` and
+`SDK_RUST_DIR`). A skipped test is not a pass: run the scripts below.
 
-The differential script compares core cases and random vote snapshots with native Rust.
-It builds separate artifacts with test features for deterministic signatures.
-To include the optional TypeScript comparison, build that repository's test distribution and run:
+The finality tests (`finality_test.go`) answer from `testdata/v2`: byte for byte copies of the recorded and
+hand-written answers of the Rust client (`crates/iceroot-sdk-api/tests/fixtures/v2` of sdk-rust, same file
+names), with a local relay and no network. They run on the embedded module, so rebuild it first when the
+Rust revision moved. The wallet drafts also replay the frozen transaction and name signatures
+in [testdata/vectors](../testdata/vectors/README.md).
+
+The vector script compiles the Rust vector runners for `wasm32-wasip1` and runs their assertions
+with wazero. It includes the recovery phrase and keystore vectors, the vote selections and modes,
+and the chain's vectors and builder vectors. The runners read their vector files from
+`SDK_RUST_DIR` at the path they were compiled from, so build and run with the same checkout path.
+The runners retain their explicit skip rules for operations outside the SDK.
+
+The differential script compares the chain's key, phrase, sign-in and message cases, and random
+vote snapshots, with native Rust. Signatures are hedged, so each side's signatures are verified by
+the other instead of compared. It builds separate artifacts with test features. To include the
+optional TypeScript comparison, build that repository's test distribution (`node scripts/build.mjs
+--variant test`) and run:
 
 ```sh
 SDK_TYPESCRIPT_DIR=../sdk-typescript scripts/test-cross-language.sh
 ```
-
-## Live devnet test: maintainers only
-
-This test needs a devnet tooling checkout that is not public. Set `ICEROOT_DEVNET_TOOLS`
-to that checkout before running the Rust SDK harness:
-
-```sh
-E2E_NAME=go-example E2E_ROUNDS=2 \
-  ../sdk-rust/tools/e2e/devnet.sh run go test -v -run '^TestCustodianDevnet$' -timeout 4m .
-```
-
-The harness stops and removes its own network. The test funds a fresh phrase account,
-runs the custodian executable and checks the recipient's exact balance. It tests inclusion,
-not finality. Keep live devnets to at most five rounds.
 
 ## CI
 
