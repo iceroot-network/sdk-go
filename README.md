@@ -4,11 +4,11 @@ Pure-Go SDK for **IceRoot**, a post-quantum Layer 1 blockchain for digital asset
 
 Derive keys, build and sign wallet transactions, sign messages and v2 sign-in payloads, encrypt recovery phrases in keystores, evaluate votes, and wait on BFT finality from Go using an embedded WebAssembly core (`wazero`), with **no cgo, Rust toolchain, or native libraries** required at runtime.
 
-[Website](https://iceroot.com) · [Docs](https://docs.iceroot.com) · [Explorer](https://scan.iceroot.com) · [Downloads](https://iceroot.com/downloads) · [Whitepaper](https://docs.iceroot.com/reference/whitepaper/) · [Support](https://iceroot.com/support)
+[Website](https://iceroot.com) · [Docs](https://docs.iceroot.com) · [Explorer](https://scan.iceroot.com) · [Downloads](https://iceroot.com/downloads) · [Whitepaper](https://docs.iceroot.com/reference/whitepaper/) · [Telegram](https://t.me/monolabs_org) · [Support](https://iceroot.com/support)
 
 **Guides:** [SDK docs](https://docs.iceroot.com/developers/sdk/) · [Transport & finality](docs/transport.md) · [Memory & secret handling](docs/memory.md) · [Development](docs/development.md) · [Measurements](docs/measurements.md)
 
-> **Status:** Early development with no tagged release yet. Speaks the IceRoot chain's native formats: ML-DSA-65 keys derived from a recovery phrase or 32-byte seed, Bech32m addresses (`tice` on test networks, `ice` on mainnet), v2 sign-in messages, wallet transactions, relay transport, and finality polling. Use `Capabilities` to inspect what a profile supports.
+> **Status:** Active pre-1.0 Go SDK (install from `prod` or pin a commit). Speaks the IceRoot chain's native formats: ML-DSA-65 keys derived from a recovery phrase or 32-byte seed, Bech32m addresses (`tice` on test networks, `ice` on mainnet), v2 sign-in messages, wallet transactions, relay transport, and finality polling. Heartwood Core `v0.1.0-testnet.1` and `https://api-testnet.iceroot.com/api` (`chain_id: 17668`, `genesis_hash: 355df584875be7a1f2d5c581afc3e6cb161e70fc9ea114922336139c16a9f454`) are live at height 1 ahead of public testnet block production on Friday, 11 December 2026 at 18:00 UTC and connectable via custom profile parameters (`NewIDDevnet`); mainnet remains inactive until launch. Use `Capabilities` to inspect what a profile supports.
 
 ---
 
@@ -87,7 +87,7 @@ func main() {
 
 ### Profiles & Chains
 
-- `NetworkPresets()["devnet"].Profile()`: DNS profile for chain `27668` (`tice` prefix), targeting `https://api-devnet.iceroot.com/api` and indexer `https://api-devnet.iceroot.com/indexer/api`. Testnet (`17668`, `tice`) and mainnet (`7668`, `ice`) presets follow the same layout at `api-testnet.iceroot.com` and `api-mainnet.iceroot.com` and return `InvalidProfile` until launch.
+- `NetworkPresets()["devnet"].Profile()`: DNS profile for chain `27668` (`tice` prefix), targeting `https://api-devnet.iceroot.com/api` and indexer `https://api-devnet.iceroot.com/indexer/api`. For the sealed public testnet (`chain_id: 17668`, `tice`, `genesis_hash: 355df584875be7a1f2d5c581afc3e6cb161e70fc9ea114922336139c16a9f454`), `https://api-testnet.iceroot.com/api` and `https://api-testnet.iceroot.com/indexer/api` are live at height 1 ahead of Friday, 11 December 2026 at 18:00 UTC and connectable via custom profile parameters (`NewIDDevnet`); the built-in mainnet preset (`7668`, `ice`) returns `InvalidProfile` until launch.
 - `IDDevnet`, `NewIDDevnet`: local or private devnet profile with relays, optional indexer, and pinned chain ID and genesis hash.
 - `SDK.LoadIDChain`: strictly parses `network.json` and validates against the profile (`ChainMismatch` or `InvalidNetwork` on error). Release `IDChain` when finished. Use `Capabilities` to check supported network features.
 
@@ -170,7 +170,7 @@ python3 scripts/notice.py --check
 
 ## Documentation, Security & License
 
-- **Documentation:** [IceRoot docs](https://docs.iceroot.com) · [Transport & finality](docs/transport.md) · [Memory & secrets](docs/memory.md) · [Development](docs/development.md) · [Measurements](docs/measurements.md)
+- **Documentation:** [IceRoot docs](https://docs.iceroot.com) · [Transport & finality](docs/transport.md) · [Memory & secrets](docs/memory.md) · [Development](docs/development.md) · [Measurements](docs/measurements.md) · [Telegram](https://t.me/monolabs_org)
 - **Security:** Report vulnerabilities privately via [SECURITY.md](https://github.com/iceroot-network/.github/blob/prod/SECURITY.md). Do not open public issues for vulnerabilities.
 - **Contributing:** See [CONTRIBUTING.md](https://github.com/iceroot-network/.github/blob/prod/CONTRIBUTING.md). Open pull requests against `dev`.
 - **License:** [Apache-2.0](LICENSE). See [NOTICE](NOTICE) for full Heartwood Core and Solar Core attribution.
