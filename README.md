@@ -1,32 +1,30 @@
 # IceRoot SDK for Go
 
-Make keys, sign messages and sign-ins, keep recovery phrases in keystores and check votes for the
-IceRoot chain from Go, with an embedded WebAssembly core.
+Pure-Go SDK for **IceRoot**, a post-quantum Layer 1 blockchain for digital asset continuity using **ML-DSA-65 (FIPS 204)** signatures, **Bech32m** (`ice` / `tice`) addresses, **QDPoS** validator voting, and **Seedbed** fixed-supply native assets.
 
-## Status
+Derive keys, build and sign wallet transactions, sign messages and v2 sign-in payloads, encrypt recovery phrases in keystores, evaluate votes, and wait on BFT finality from Go using an embedded WebAssembly core (`wazero`), with **no cgo, Rust toolchain, or native libraries** required at runtime.
 
-This SDK is in early development and has no tagged release yet. It speaks the IceRoot chain's own
-formats: ML-DSA-65 keys derived from a recovery phrase or a seed, Bech32m addresses (`tice` on a
-test network, `ice` on the main network), message signatures and the sign-in message of version
-2. Build and sign wallet transactions through the same embedded core. The package provides a
-transport for relay requests and a client for waiting on finality. Use `Capabilities` to check
-what a profile supports.
+[Website](https://iceroot.com) · [Docs](https://docs.iceroot.com) · [Explorer](https://scan.iceroot.com) · [Downloads](https://iceroot.com/downloads) · [Whitepaper](https://docs.iceroot.com/reference/whitepaper/) · [Support](https://iceroot.com/support)
+
+**Guides:** [SDK docs](https://docs.iceroot.com/developers/sdk/) · [Transport & finality](docs/transport.md) · [Memory & secret handling](docs/memory.md) · [Development](docs/development.md) · [Measurements](docs/measurements.md)
+
+> **Status:** Early development with no tagged release yet. Speaks the IceRoot chain's native formats: ML-DSA-65 keys derived from a recovery phrase or 32-byte seed, Bech32m addresses (`tice` on test networks, `ice` on mainnet), v2 sign-in messages, wallet transactions, relay transport, and finality polling. Use `Capabilities` to inspect what a profile supports.
+
+---
 
 ## Install
 
-Go 1.26 or later is required. Applications need no cgo, Rust installation or native library.
-There is no tagged release yet, so install from the production branch, or pin an exact commit
-with `@<commit>`:
+Requires **Go 1.26 or later**. No cgo, Rust installation, or native shared library is needed. Install from `prod` (or pin a commit with `@<commit>`):
 
 ```sh
 go get github.com/iceroot-network/sdk-go@prod
 ```
 
+---
+
 ## Quickstart
 
-Derive ten addresses offline from an existing recovery phrase on the chain whose network
-description (`network.json`) you have. Set `ICEROOT_PHRASE` from a secure input source and
-`ICEROOT_NETWORK` to the path of the description.
+Derive ten offline addresses from an existing recovery phrase using a chain description (`network.json`). Supply `ICEROOT_PHRASE` from a secure input source and `ICEROOT_NETWORK` as the path to `network.json`:
 
 ```go
 package main
@@ -79,129 +77,67 @@ func main() {
 }
 ```
 
-## API tour
+---
 
-### Runtime
+## API Tour
 
-`New`, `Close`: an isolated runtime. Calls are serialized and safe from concurrent goroutines;
-separate instances allow parallel signing. A cancelled or trapped core call closes its instance.
+### Runtime & Concurrency
 
-### Profiles and chains
+`New`, `Close`: isolated WebAssembly runtime instance. Calls on one instance are serialized and goroutine-safe; create separate instances for parallel signing. A cancelled or trapped call closes its instance.
 
-`NetworkPresets()["devnet"].Profile()` provides the DNS profile for chain 27668 and the `tice`
-address prefix. It reaches the relay at `https://api-devnet.iceroot.com/api` and the indexer at
-`https://api-devnet.iceroot.com/indexer/api`. The testnet (17668, `tice`) and mainnet (7668,
-`ice`) presets have the same layout on `api-testnet.iceroot.com` and `api-mainnet.iceroot.com`
-and report `InvalidProfile` until launch.
+### Profiles & Chains
 
-`IDDevnet`, `NewIDDevnet`: the profile of a local or private devnet in the chain's formats, with
-its relays and, when given, its indexer and the chain id and genesis hash it pins.
-`SDK.LoadIDChain` reads a network description (`network.json`) strictly and checks it against the
-profile: a chain that is not the one the profile pins is `ChainMismatch`, a malformed description
-is `InvalidNetwork`. `IDChain` gives the network's name, chain id, genesis hash and address prefix;
-release it when done. `Capabilities` lists what a profile's network offers.
+- `NetworkPresets()["devnet"].Profile()`: DNS profile for chain `27668` (`tice` prefix), targeting `https://api-devnet.iceroot.com/api` and indexer `https://api-devnet.iceroot.com/indexer/api`. Testnet (`17668`, `tice`) and mainnet (`7668`, `ice`) presets follow the same layout at `api-testnet.iceroot.com` and `api-mainnet.iceroot.com` and return `InvalidProfile` until launch.
+- `IDDevnet`, `NewIDDevnet`: local or private devnet profile with relays, optional indexer, and pinned chain ID and genesis hash.
+- `SDK.LoadIDChain`: strictly parses `network.json` and validates against the profile (`ChainMismatch` or `InvalidNetwork` on error). Release `IDChain` when finished. Use `Capabilities` to check supported network features.
 
-### Recovery phrases and accounts
+### Recovery Phrases & Accounts
 
-`GeneratePhrase`, `CheckPhrase`, `IDAccountFromPhrase`, `IDAccountFromPhraseBytes`,
-`IDAccountFromSeed`, `IDAddressPool`: new accounts come from 24-word phrases; imports accept 18,
-21 or 24 words. An account at `AccountOptions{Account, Index, Passphrase}` has the path
-`m/44'/1'/account'/0'/index'`; validator, second and multisig member keys come from a 32-byte
-seed. The key stays in the module: Go receives the address, the public key and the path, and signs
-through the `IDAccount`. Release each `IDAccount` when finished; the secret key is wiped.
-`IDAccountFromPhraseBytes` and `IDAccountFromSeed` take the secret as a byte slice and wipe it.
+`GeneratePhrase`, `CheckPhrase`, `IDAccountFromPhrase`, `IDAccountFromPhraseBytes`, `IDAccountFromSeed`, `IDAddressPool`:
+
+- New accounts use 24-word recovery phrases; imports accept 18, 21, or 24 words at derivation path `m/44'/1'/account'/0'/index'`. Validator, second, and multisig member keys derive from a 32-byte seed.
+- Secret keys stay inside the WebAssembly module: Go receives only the address, public key, and path, and signs via `IDAccount`. Call `Release` when done to wipe key memory. Byte-slice helpers wipe caller buffers after use.
 
 ### Keystores
 
-`EncryptKeystore`, `IDAccountFromKeystore`, `ChangeKeystorePassword`, `ReencryptKeystore`,
-`InspectKeystore`, `ArmorKeystore`, `DearmorKeystore`: the shared encrypted recovery format.
-`IDAccountFromKeystore` opens a keystore to the `IDAccount` at an account and index of the phrase
-it holds, inside the module: neither the phrase nor the seed reaches Go, and there is no call that
-returns the phrase of a keystore. It takes the password as a slice and wipes it, and refuses a
-keystore that holds no phrase (`UnsupportedPayload`) and a wrong password
-(`WrongPasswordOrCorrupt`) without making an account.
-`IDAccountFromKeystore`, `ChangeKeystorePassword` and `ReencryptKeystore` take a final
-`maxMemoryKib uint32`: the most key-derivation memory, in KiB, a keystore from an untrusted source
-may ask for. A password change or re-encryption applies it to the stored keystore's parameters and
-to the new ones, and opening applies it to the keystore's, and any of them asking for more is
-refused with `ParamsOutOfRange` before any key derivation. The core keeps the
-ceiling in the format's range: under 19,456 KiB it counts as 19,456, so 0 is the tightest ceiling
-rather than none, and over 524,288 KiB it counts as 524,288, the format's own ceiling and the
-TypeScript SDK's default.
+`EncryptKeystore`, `IDAccountFromKeystore`, `ChangeKeystorePassword`, `ReencryptKeystore`, `InspectKeystore`, `ArmorKeystore`, `DearmorKeystore`:
 
-### Messages and sign-in
+- Shared Argon2id + XChaCha20-Poly1305 encrypted recovery format. Opening a keystore derives `IDAccount` directly inside the module so phrases never cross into Go memory, and password byte slices are wiped after use.
+- `IDAccountFromKeystore`, `ChangeKeystorePassword`, and `ReencryptKeystore` enforce a `maxMemoryKib uint32` ceiling (`ParamsOutOfRange` rejected before key derivation; clamped to `[19_456, 524_288]` KiB, so `0` enforces the tightest bound rather than unlimited).
 
-`IDAccount.SignMessage`, `IDChain.VerifyMessage`, `IDChain.BuildSignIn`, `IDChain.ParseSignIn`,
-`IDChain.VerifySignIn`, `IDAccount.SignSignIn`: ML-DSA-65 over the off-chain message tag, the
-chain id, the genesis hash and the SHA-256 of the text, so a message signature is bound to one
-chain and can never pass as a transaction's. A message is UTF-8 text. `SignMessage` is the plain
-path and refuses, with `InvalidArgument`, an ownership proof's or an account link's text and any
-text that parses as a sign-in message, of version 1 or version 2, whatever its origin, account,
-network or time. The sign-in message of version 2 names the chain's network and the algorithm and
-carries the full public key and a Bech32m address. A website's server builds it; the wallet signs
-it with `SignSignIn`, which first checks the page's origin, the key's own public key and address,
-the network's name and the times, and refuses with `InvalidSignIn` and a reason (`details.reason`:
-`format`, `field`, `origin`, `network`, `identity`, `mismatch` or `expired`); the server checks the
-message again and verifies the signature with `VerifySignIn`. `ParseSignIn` and `VerifySignIn`
-require every field of the expected values (`Origin`, `PublicKey` and `Address`) and refuse an
-empty one with `InvalidArgument` before any check.
+### Messages & Sign-In
 
-### Wallet transactions
+`IDAccount.SignMessage`, `IDChain.VerifyMessage`, `IDChain.BuildSignIn`, `IDChain.ParseSignIn`, `IDChain.VerifySignIn`, `IDAccount.SignSignIn`:
+
+- ML-DSA-65 over the off-chain message tag, chain ID, genesis hash, and SHA-256 of UTF-8 text, preventing cross-chain or transaction replay.
+- `SignMessage` refuses ownership proofs, account links, and v1/v2 sign-in payloads (`InvalidArgument`).
+- `SignSignIn` validates origin, public key, address, network, and timestamps (`InvalidSignIn` with `details.reason`: `format`, `field`, `origin`, `network`, `identity`, `mismatch`, or `expired`). `ParseSignIn` and `VerifySignIn` require non-empty expected `Origin`, `PublicKey`, and `Address`.
+
+### Wallet Transactions
 
 | Method on `IDChain` | Operation |
 | --- | --- |
-| `DraftTransfer` | Send ROOT to 1 to 256 recipients. |
-| `DraftAssetTransfer` | Send an asset to 1 to 256 recipients. The fee is in ROOT. |
-| `DraftBurn` | Burn ROOT. |
-| `DraftVote` | Set validator vote weights in basis points or withdraw a vote with an empty list. |
-| `DraftNameRegister` | Register a name. |
-| `DraftNameAuthorization` | Grant a claimant permission to claim a name. |
-| `DraftNameClaim` | Claim a name with the holder's signed permission. |
+| `DraftTransfer` | Send ROOT to 1 to 256 recipients |
+| `DraftAssetTransfer` | Send a native asset to 1 to 256 recipients (fee paid in ROOT) |
+| `DraftBurn` | Burn ROOT |
+| `DraftVote` | Set validator vote weights in basis points, or withdraw a vote with an empty list |
+| `DraftNameRegister` | Register an account name |
+| `DraftNameAuthorization` | Grant a claimant permission to claim a name |
+| `DraftNameClaim` | Claim a name using the holder's signed authorization |
 
-Transfer and burn amounts are decimal strings in base units. Review an `IDDraft.Preview` before
-calling `Sign` with the selected members' `IDAccount` handles. `Attach` accepts separately
-collected witness entries. The signed transaction's `Bytes` are ready to submit through the
-relay transport. Release each draft after use.
+Amounts are decimal strings in base units. Inspect `IDDraft.Preview` before calling `Sign` (or `Attach` for separately collected witnesses), submit `Bytes` through `Transport`, and release every draft after use. For name claims, sign the authorization with `SignNameAuthorization` and pass the returned fields with holder nonce and next block height to `DraftNameClaim`. Pass relay configuration and network fees in `IDDraftOptions` for live rules (offline drafts default to the first milestone; set `Assets` when drafting offline for chains with active assets).
 
-Review the preview from `DraftNameAuthorization` and call `SignNameAuthorization` with the
-holder's SDK keys. Send the returned fields to the claimant, who passes them to `DraftNameClaim`
-with the holder's current nonce and the next block height. The claimant uses a fresh account
-and signs the claim through the SDK.
+### Votes, Transport & Finality
 
-Supply the relay's configuration in `IDDraftOptions` to read the current name and asset rules
-and check the chain. Supply the same relay's network fees answer to use the next block's fees.
-Offline drafts default to the first milestone. Set `Assets` for an offline draft on a chain
-where the asset release is active.
+- **Votes (`Vote`):** `select`, `evaluate`, `check`, `validate`, `split`, `voter`, `validateSnapshot` using the shared JSON schemas in [`iceroot-sdk-bindings`](https://github.com/iceroot-network/sdk-rust/tree/prod/crates/iceroot-sdk-bindings) (reason strings escape control/direction characters and consecutive ASCII spaces for safe review display).
+- **Transport (`SDK.NewTransport`, `Transport.Send`, `DecodeJSON`):** Sends prepared `NodeRequest` calls with the same bounds as the Rust and TypeScript clients. See [docs/transport.md](docs/transport.md) and [docs/memory.md](docs/memory.md).
+- **Finality (`IDChain.WaitFinal`, `SDK.FinalityCapabilities`):** Polls `/finality/configuration` and waits for BFT finality on networks that enforce it; returns `FinalityNotEnforced` (never final) on networks that do not. See [waiting for finality](docs/transport.md#waiting-for-finality).
 
-### Votes
+---
 
-`Vote`: `select`, `evaluate`, `check`, `validate`, `split`, `voter`, `validateSnapshot`, using
-the shared JSON schemas in the [Rust binding documentation](https://github.com/iceroot-network/sdk-rust/tree/prod/crates/iceroot-sdk-bindings).
-Each reason's `text` is a sentence for the review screen. A validator's declared names appear in
-it in quotes, written as Rust writes a string literal (control, invisible and direction
-characters, every space but the ASCII space, quotes and backslashes escaped), with every space of
-a run of two or more ASCII spaces written `\u{20}`. Show it on one line, or indent its
-continuation.
+## Custodian Example & Testing
 
-### Transport
-
-`SDK.NewTransport`, `Transport.Send`, `DecodeJSON`: sends a prepared request (`NodeRequest`) to
-the profile's relays and returns the answer (`NodeResponse`), keeping the bounds the Rust and
-TypeScript clients keep. See [transport](docs/transport.md). See [runtime and secret
-handling](docs/memory.md) for memory limits, wiping and byte-based secret inputs.
-
-### Finality
-
-`IDChain.WaitFinal` waits until a transaction is final on a network that enforces finality, through a
-`Transport`; `SDK.FinalityCapabilities` reads the `finality` capability from a relay's
-`/finality/configuration` answer. A network that does not enforce finality ends the wait with
-`FinalityNotEnforced`, never as final. See [waiting for finality](docs/transport.md#waiting-for-finality).
-
-## Custodian example
-
-`examples/custodian` derives an address pool for a chain from its network description without
-contacting a node, signs a message with the key at one address in an isolated runtime, and checks
-the signature in a second runtime that holds no key:
+`examples/custodian` derives an offline address pool from `network.json`, signs a message in an isolated runtime, and verifies the signature in a second key-free runtime without printing secrets:
 
 ```sh
 # Set ICEROOT_PHRASE from a secure input source, then:
@@ -209,27 +145,32 @@ go run ./examples/custodian -network network.json -count 10
 go run ./examples/custodian -network network.json -index 2 -sign "withdrawal approval 7"
 ```
 
-A real custodian supplies its own approval and secret-loading policy around this flow. The example
-never prints its phrase or private key.
+Run the test suite locally:
 
-## Documentation
+```sh
+gofmt -l .
+go test -count=1 ./...
+python3 scripts/notice.py --check
+```
 
-- [IceRoot documentation](https://docs.iceroot.com)
-- [Rust SDK](https://github.com/iceroot-network/sdk-rust/tree/prod)
-- [TypeScript SDK](https://github.com/iceroot-network/sdk-typescript/tree/prod)
-- [Development](docs/development.md)
-- [Measurements](docs/measurements.md)
+---
 
-## Security
+## IceRoot Ecosystem
 
-Follow the [security policy](https://github.com/iceroot-network/.github/blob/prod/SECURITY.md)
-to report a vulnerability. Do not report vulnerabilities in public issues.
+| Repository | Description |
+| --- | --- |
+| [heartwood-core](https://github.com/iceroot-network/heartwood-core) | Rust node implementation for IceRoot |
+| [desktop-wallet](https://github.com/iceroot-network/desktop-wallet) | Non-custodial post-quantum desktop wallet with native Rust ML-DSA-65 signing |
+| [sdk-rust](https://github.com/iceroot-network/sdk-rust) | Rust SDK core (source of the embedded WebAssembly core) |
+| [sdk-typescript](https://github.com/iceroot-network/sdk-typescript) | TypeScript / JavaScript WebAssembly SDK |
+| [sdk-go](https://github.com/iceroot-network/sdk-go) | Pure-Go SDK with embedded WebAssembly core (this repository) |
+| [programs](https://github.com/iceroot-network/programs) | Public community programs, security bounty record, monthly statements, and payout bindings |
 
-## Contributing
+---
 
-Read the [contributing guide](https://github.com/iceroot-network/.github/blob/prod/CONTRIBUTING.md).
-Open pull requests against `dev`.
+## Documentation, Security & License
 
-## Licence
-
-Licensed under [Apache-2.0](LICENSE). See [NOTICE](NOTICE) for the full Heartwood Core notice and its Solar Core credit.
+- **Documentation:** [IceRoot docs](https://docs.iceroot.com) · [Transport & finality](docs/transport.md) · [Memory & secrets](docs/memory.md) · [Development](docs/development.md) · [Measurements](docs/measurements.md)
+- **Security:** Report vulnerabilities privately via [SECURITY.md](https://github.com/iceroot-network/.github/blob/prod/SECURITY.md). Do not open public issues for vulnerabilities.
+- **Contributing:** See [CONTRIBUTING.md](https://github.com/iceroot-network/.github/blob/prod/CONTRIBUTING.md). Open pull requests against `dev`.
+- **License:** [Apache-2.0](LICENSE). See [NOTICE](NOTICE) for full Heartwood Core and Solar Core attribution.
