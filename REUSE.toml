@@ -1,0 +1,39 @@
+version = 1
+SPDX-PackageName = "IceRoot SDK for Go"
+SPDX-PackageSupplier = "Mono Labs R&D LLC <legal@mono-labs.org>"
+SPDX-PackageDownloadLocation = "https://github.com/iceroot-network/sdk-go"
+
+# This file says which licence covers which path. When more than one block matches a path, the
+# block that comes last applies, so the broad rule is first and the narrow one follows it.
+
+# The default: the code, the tests, the test data, the documentation and the tooling.
+[[annotations]]
+path = ["**", "*"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Mono Labs R&D LLC"
+SPDX-License-Identifier = "Apache-2.0"
+
+# The WebAssembly module is built from Apache-2.0 crates and third-party crates. NOTICE lists
+# them and their licences. It is not changed by this map.
+
+# Brand assets: all rights reserved. This repository holds no logo, icon, banner or avatar file
+# today. These paths are here so that any file added under them is covered. The code around them
+# keeps its licence.
+[[annotations]]
+path = [
+  "brand/**",
+  "**/brand/**",
+  "logos/**",
+  "**/logos/**",
+  "icons/**",
+  "**/icons/**",
+  "avatars/**",
+  "**/avatars/**",
+  "banner.*",
+  "**/banner.*",
+  "wordmark.*",
+  "**/wordmark.*",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Mono Labs R&D LLC"
+SPDX-License-Identifier = "LicenseRef-MonoLabs-AllRightsReserved"
