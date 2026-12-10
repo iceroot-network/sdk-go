@@ -133,8 +133,8 @@ func (c *IDChain) DraftValidatorResign(ctx context.Context, sender string, nonce
 // rotation the account key is another key, with a second key every transaction needs both keys,
 // and a multisig account needs a threshold of its members.
 type IDSignerPlan struct {
-	// Address is the account's address, the sender of its transactions (after a rotation it is not
-	// the address of the key that signs).
+	// Address is the account's address, the sender of its transactions: the address the record was
+	// read under, which is not the address of the key that signs once the account key was rotated.
 	Address string
 	// State is the state of the account's record: "none", "key", "key_and_second" or "multisig".
 	State string
@@ -161,6 +161,15 @@ func (p IDSignerPlan) Options(o IDDraftOptions) IDDraftOptions {
 // so that no transaction the node would refuse as witness_members is built. The record is the
 // confirmed one: after a key operation read it again once the operation is confirmed.
 //
+// Read the record under the account's own address: the address it was opened with, which never
+// changes. After KEY_ROTATE of the account key the new key has an address of its own, and that is
+// NOT an account: AccountDetails for it answers "does not exist", the SDK takes the transaction
+// for the first of a new account, carries the key with it and the node refuses it as key_in_use.
+// A wallet keeps the account's address beside its keys and passes that address to AccountDetails,
+// to the drafts (plan.Address) and to every later read; it never derives the address again from
+// the key that signs.
+//
+//	details, raw, _ := relay.AccountDetails(ctx, transport, accountAddress) // the original address
 //	plan, _ := chain.PlanSigners(ctx, details, accountKey, secondKey)
 //	draft, _ := chain.DraftTransfer(ctx, plan.Address, nonce, outputs, plan.Options(opts))
 //	tx, _ := draft.Sign(ctx, plan.Signers...)

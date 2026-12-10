@@ -199,7 +199,9 @@ type IDLockQuery struct {
 	Limit  uint64
 }
 
-// AccountDetails reads the details of address.
+// AccountDetails reads the details of address, which must be the account's own address: the one it
+// was opened with, even after its account key was rotated. The address of a rotated-in key is no
+// account (Exists is false) and its record is empty. See IDChain.PlanSigners.
 func (r *IDRelay) AccountDetails(ctx context.Context, t *Transport, address string) (IDAccountDetails, json.RawMessage, error) {
 	raw, err := r.Read(ctx, t, "accountDetails", map[string]any{"address": address})
 	if err != nil {
