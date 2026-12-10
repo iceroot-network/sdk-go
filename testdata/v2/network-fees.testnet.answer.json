@@ -1,0 +1,44 @@
+{
+ "block_identifier": {
+  "index": 1,
+  "hash": "355df584875be7a1f2d5c581afc3e6cb161e70fc9ea114922336139c16a9f454"
+ },
+ "timestamp": 1797012000000,
+ "fees": {
+  "min_fee": "31250000000000",
+  "witness_allowance": {
+   "ml-dsa-65": 3000
+  },
+  "fee_basis_points": 9000,
+  "burn_minimum": "20000000000000000",
+  "add_on_bytes": {
+   "GENESIS_ISSUE": 0,
+   "EVIDENCE": 0,
+   "SECOND_KEY_REGISTER": 99,
+   "VALIDATOR_REGISTER": 8000000,
+   "TRANSFER": 85,
+   "VALIDATOR_RESIGN": 0,
+   "BURN": 0,
+   "VOTE": 98,
+   "KEY_ROTATE": 99,
+   "VALIDATOR_UPDATE": 0,
+   "MULTISIG_REGISTER": 16,
+   "NAME_REGISTER": 4000000,
+   "NAME_CLAIM": 4000000,
+   "SHARE_DECLARE": 800000,
+   "ASSET_CREATE": 2400000,
+   "ASSET_METADATA_UPDATE": 32000,
+   "AUTHORITY_PROPOSE": 32000,
+   "AUTHORITY_ACCEPT": 32000,
+   "AUTHORITY_CANCEL": 32000,
+   "AUTHORITY_RENOUNCE": 32000,
+   "TIME_LOCK_TRANSFER": 32000,
+   "TIME_LOCK_CLAIM": 0,
+   "HTLC_LOCK": 32000,
+   "HTLC_CLAIM": 0,
+   "HTLC_REFUND": 0,
+   "SWAP": 0,
+   "ASSET_EXIT": 0
+  }
+ }
+}

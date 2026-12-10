@@ -1,0 +1,317 @@
+package iceroot
+
+import (
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"strconv"
+)
+
+// IDRelay is the client of one relay's node API, held to the chain of an IDChain: the module builds
+// each request and decodes each answer, and a Transport sends the request. The relay's
+// configuration is read first and held to the chain (WrongChain for a relay of another chain id,
+// genesis hash or network). Release it when done.
+//
+// Answers are JSON in the node's own field names (snake_case), with 64-bit and wider integers as
+// the node writes them (decimal strings). The reads a wallet needs for every transaction type:
+//
+//   - accountDetails {address}: the confirmed nonce, the authentication record (for PlanSigners),
+//     the balances and the account's open locks;
+//   - accountBalance, accountAllBalances {address};
+//   - accountLocks {address, role?, kind?, page?} and lock {lockId}: the open locks (see
+//     IDRelay.AccountLocks), and a lock's state, secret and expiry;
+//   - asset {assetId}, assetList {creator?, symbol?, page?}, assetExits {assetId, page?};
+//   - networkStatus, networkFees, block, blockTransaction (includeRaw), mempoolTransaction.
+type IDRelay struct {
+	// Configuration is the relay's /network/configuration answer as the relay sent it. Pass it as
+	// IDDraftOptions.Configuration so that drafts follow the milestone in force.
+	Configuration json.RawMessage
+	chain         *IDChain
+	sdk           *SDK
+	handle        uint32
+}
+
+// ConnectRelay reads the configuration of the relays of t and holds the answer to the chain c pins.
+func (c *IDChain) ConnectRelay(ctx context.Context, t *Transport) (*IDRelay, error) {
+	var started struct {
+		Handle  uint32      `json:"handle"`
+		Request NodeRequest `json:"request"`
+	}
+	if err := c.sdk.call(ctx, "idRelayNew", map[string]any{"profile": c.profile, "network": c.Name}, &started); err != nil {
+		return nil, err
+	}
+	relay := &IDRelay{chain: c, sdk: c.sdk, handle: started.Handle}
+	response, err := t.Send(ctx, started.Request)
+	if err == nil {
+		relay.Configuration = json.RawMessage(response.Body)
+		args := answerArgs(0, response)
+		delete(args, "wait")
+		args["relay"] = started.Handle
+		err = c.sdk.call(ctx, "idRelayAccept", args, nil)
+	}
+	if err != nil {
+		_ = relay.Release(context.Background())
+		return nil, err
+	}
+	return relay, nil
+}
+
+// Release forgets the relay.
+func (r *IDRelay) Release(ctx context.Context) error {
+	return r.sdk.call(ctx, "idRelayRelease", map[string]any{"relay": r.handle}, nil)
+}
+
+// Raw prepares operation (see IDRelay), sends it through t and returns the answer's body as the
+// relay sent it, with the decoded answer. A node's refusal is an *Error with the code Node, its
+// own code in the details.
+func (r *IDRelay) Raw(ctx context.Context, t *Transport, operation string, args any) (decoded, body json.RawMessage, err error) {
+	if args == nil {
+		args = map[string]any{}
+	}
+	var call struct {
+		Handle  uint32      `json:"handle"`
+		Request NodeRequest `json:"request"`
+	}
+	if err = r.sdk.call(ctx, "idRelayPrepare", map[string]any{"relay": r.handle, "operation": operation, "args": args}, &call); err != nil {
+		return nil, nil, err
+	}
+	defer func() {
+		_ = r.sdk.call(context.Background(), "idCallRelease", map[string]any{"call": call.Handle}, nil)
+	}()
+	response, err := t.Send(ctx, call.Request)
+	if err != nil {
+		return nil, nil, err
+	}
+	headers := response.Headers
+	if headers == nil {
+		headers = [][2]string{}
+	}
+	err = r.sdk.call(ctx, "idCallDecode", map[string]any{"call": call.Handle, "status": response.Status, "headers": headers, "body": response.Body}, &decoded)
+	return decoded, json.RawMessage(response.Body), err
+}
+
+// Read prepares operation (see IDRelay), sends it through t and returns the decoded answer.
+func (r *IDRelay) Read(ctx context.Context, t *Transport, operation string, args any) (json.RawMessage, error) {
+	decoded, _, err := r.Raw(ctx, t, operation, args)
+	return decoded, err
+}
+
+// DraftOptions returns o with the relay's configuration and the fees that judge the next block, so
+// that drafts follow the milestone in force: operations whose switch is off are refused as the
+// node refuses them, and the fee is held to the floor.
+func (r *IDRelay) DraftOptions(ctx context.Context, t *Transport, o IDDraftOptions) (IDDraftOptions, error) {
+	_, fees, err := r.Raw(ctx, t, "networkFees", nil)
+	if err != nil {
+		return o, err
+	}
+	o.Configuration, o.NetworkFees = r.Configuration, fees
+	return o, nil
+}
+
+// Submit sends 1 to 40 signed transactions and returns the node's answer (accepted, broadcast,
+// excess and invalid, with a refusal reason for each invalid one). A transport failure after a
+// transaction was sent can mean uncertain acceptance: look the transaction up (mempoolTransaction,
+// blockTransaction) before sending it again.
+func (r *IDRelay) Submit(ctx context.Context, t *Transport, transactions ...IDSignedTransaction) (json.RawMessage, error) {
+	encoded := make([]string, len(transactions))
+	for i, transaction := range transactions {
+		encoded[i] = hex.EncodeToString(transaction.Bytes)
+	}
+	return r.Read(ctx, t, "submit", map[string]any{"transactions": encoded})
+}
+
+// IDAccountDetails is the part of the relay's accountDetails answer a wallet reads: the confirmed
+// nonce (the next transaction's nonce is Nonce+1, or MempoolNonce+1 when the pool holds
+// transactions of the account) and the open locks. The whole answer, including the authentication
+// record PlanSigners reads, is the raw JSON.
+type IDAccountDetails struct {
+	Address      string `json:"address"`
+	Exists       bool   `json:"exists"`
+	Nonce        uint64 `json:"nonce,string"`
+	MempoolNonce uint64 `json:"mempool_nonce,string"`
+	Name         string `json:"name"`
+	Locks        *struct {
+		AsRecipient    []IDRecipientLock `json:"as_recipient"`
+		AsSender       []IDSenderLock    `json:"as_sender"`
+		RecipientCount uint64            `json:"recipient_count"`
+		SenderCount    uint64            `json:"sender_count"`
+	} `json:"locks"`
+}
+
+// IDCurrency is an asset as the node names it: its symbol, decimals and asset id.
+type IDCurrency struct {
+	Symbol   string `json:"symbol"`
+	Decimals uint32 `json:"decimals"`
+	Metadata struct {
+		AssetID string `json:"asset_id"`
+	} `json:"metadata"`
+}
+
+// IDRecipientLock is a lock payable to an account, in its details.
+type IDRecipientLock struct {
+	LockID       string     `json:"lock_id"`
+	Currency     IDCurrency `json:"currency"`
+	Amount       string     `json:"amount"`
+	ClaimableNow bool       `json:"claimable_now"`
+}
+
+// IDSenderLock is a lock an account opened, in its details.
+type IDSenderLock struct {
+	LockID   string     `json:"lock_id"`
+	Currency IDCurrency `json:"currency"`
+	Amount   string     `json:"amount"`
+}
+
+// The kinds and roles that filter and describe locks.
+const (
+	LockKindTimeLock  = "time-lock"
+	LockKindHTLC      = "htlc"
+	LockRoleSender    = "sender"
+	LockRoleRecipient = "recipient"
+)
+
+// IDAccountLock is one open lock of an account, in the order the locks were opened. ClaimableNow
+// says whether the account may claim it in the block after the tip (a hash lock's claim also needs
+// the secret).
+type IDAccountLock struct {
+	LockID       string     `json:"lock_id"`
+	Kind         string     `json:"kind"`
+	Role         string     `json:"role"`
+	Currency     IDCurrency `json:"currency"`
+	Amount       string     `json:"amount"`
+	Sender       string     `json:"sender"`
+	Recipient    string     `json:"recipient"`
+	ClaimableNow bool       `json:"claimable_now"`
+}
+
+// IDAccountLocks is a page of an account's open locks.
+type IDAccountLocks struct {
+	Locks      []IDAccountLock `json:"locks"`
+	TotalCount uint64          `json:"total_count"`
+	NextOffset *uint64         `json:"next_offset"`
+}
+
+// IDLockQuery selects the locks of AccountLocks: an empty Role or Kind selects all. Limit zero
+// asks for the node's default page.
+type IDLockQuery struct {
+	Role   string
+	Kind   string
+	Offset uint64
+	Limit  uint64
+}
+
+// AccountDetails reads the details of address, which must be the account's own address: the one it
+// was opened with, even after its account key was rotated. The address of a rotated-in key is no
+// account (Exists is false) and its record is empty. See IDChain.PlanSigners.
+func (r *IDRelay) AccountDetails(ctx context.Context, t *Transport, address string) (IDAccountDetails, json.RawMessage, error) {
+	raw, err := r.Read(ctx, t, "accountDetails", map[string]any{"address": address})
+	if err != nil {
+		return IDAccountDetails{}, nil, err
+	}
+	var details IDAccountDetails
+	if err = json.Unmarshal(raw, &details); err != nil {
+		return IDAccountDetails{}, nil, &Error{Code: "BadResponse", Message: "the account details could not be read"}
+	}
+	return details, raw, nil
+}
+
+// AccountLocks lists the open locks of address, for the incoming time locks and hash locks to
+// claim (Role LockRoleRecipient, ClaimableNow) and the locks the account opened and may refund
+// (LockRoleSender).
+func (r *IDRelay) AccountLocks(ctx context.Context, t *Transport, address string, q IDLockQuery) (IDAccountLocks, error) {
+	args := map[string]any{"address": address}
+	if q.Role != "" {
+		args["role"] = q.Role
+	}
+	if q.Kind != "" {
+		args["kind"] = q.Kind
+	}
+	if q.Limit != 0 || q.Offset != 0 {
+		args["page"] = map[string]any{"offset": q.Offset, "limit": q.Limit}
+	}
+	raw, err := r.Read(ctx, t, "accountLocks", args)
+	if err != nil {
+		return IDAccountLocks{}, err
+	}
+	var locks IDAccountLocks
+	if err = json.Unmarshal(raw, &locks); err != nil {
+		return IDAccountLocks{}, &Error{Code: "BadResponse", Message: "the locks could not be read"}
+	}
+	return locks, nil
+}
+
+// IDLock is a lock as the relay's lock read shows it: whichever kind, with its state ("open",
+// "claimed" or "refunded"), the unlock slot of a time lock, and the hash lock, expiry height and
+// revealed secret of a hash lock.
+//
+// A hash lock's sender may refund it only once ExpiryFinal is true: the finalized height has
+// reached ExpiryHeight. The tip passing ExpiryHeight is not enough, and the node refuses an
+// earlier refund as htlc_not_expired (the finalized height trails the tip by minutes). ExpiryFinal
+// is nil for a time lock. CheckRefund and RefundOpen apply this rule.
+type IDLock struct {
+	LockID       string     `json:"lock_id"`
+	Kind         string     `json:"kind"`
+	Currency     IDCurrency `json:"currency"`
+	Amount       string     `json:"amount"`
+	Sender       string     `json:"sender"`
+	Recipient    string     `json:"recipient"`
+	State        string     `json:"state"`
+	UnlockSlot   *uint64    `json:"unlock_slot"`
+	UnlockTime   *uint64    `json:"unlock_time"`
+	HashLock     string     `json:"hash_lock"`
+	ExpiryHeight *uint64    `json:"expiry_height"`
+	ExpiryFinal  *bool      `json:"expiry_final"`
+	Secret       string     `json:"secret"`
+}
+
+// RefundOpen reports whether the node takes a refund of the lock now: it is a hash lock, still
+// open, whose expiry is final (ExpiryFinal true). A relay that does not say counts as not final.
+func (l IDLock) RefundOpen() bool {
+	return l.Kind == LockKindHTLC && l.State == "open" && l.ExpiryFinal != nil && *l.ExpiryFinal
+}
+
+// CheckRefund refuses, as BuildRefused, a refund of the lock the node would refuse, before a
+// draft is built and signed. A hash lock that is not final yet is the problem "htlc-not-expired"
+// (the node's htlc_not_expired; the details hold the lock's expiry_height and whether the relay
+// said anything about finality): wait until ExpiryFinal is true, then refund. A lock that is not
+// a hash lock is "escrow-kind-mismatch" and one that is closed is "escrow-entry-not-found", the
+// node's own codes. It returns nil when RefundOpen is true. Only the lock's sender may refund;
+// the node checks that.
+func (l IDLock) CheckRefund() error {
+	if l.Kind != LockKindHTLC {
+		return buildRefusedWith("only a hash lock can be refunded; nothing was built", "escrow-kind-mismatch", map[string]any{"kind": l.Kind})
+	}
+	if l.State != "open" {
+		return buildRefusedWith("the lock is "+l.State+", not open: it can no longer be refunded; nothing was built", "escrow-entry-not-found", map[string]any{"state": l.State})
+	}
+	if l.ExpiryFinal != nil && *l.ExpiryFinal {
+		return nil
+	}
+	fields := map[string]any{"expiry_final": false}
+	message := "a hash lock is refunded only once its expiry is final (the finalized height has reached the expiry height"
+	if l.ExpiryHeight != nil {
+		fields["expiry_height"] = strconv.FormatUint(*l.ExpiryHeight, 10)
+		message += " " + strconv.FormatUint(*l.ExpiryHeight, 10)
+	}
+	if l.ExpiryFinal == nil {
+		fields["expiry_final"] = nil
+		message += "; the relay does not say whether it is"
+	}
+	return buildRefusedWith(message+"): wait until the lock reads expiry_final true; nothing was built", "htlc-not-expired", fields)
+}
+
+// Lock reads one lock by its id (a time-lock entry's escrow id, or the id of the transaction that
+// opened a hash lock).
+func (r *IDRelay) Lock(ctx context.Context, t *Transport, lockID string) (IDLock, error) {
+	raw, err := r.Read(ctx, t, "lock", map[string]any{"lockId": lockID})
+	if err != nil {
+		return IDLock{}, err
+	}
+	var out struct {
+		Lock IDLock `json:"lock"`
+	}
+	if err = json.Unmarshal(raw, &out); err != nil {
+		return IDLock{}, &Error{Code: "BadResponse", Message: "the lock could not be read"}
+	}
+	return out.Lock, nil
+}
