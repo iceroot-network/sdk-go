@@ -6,8 +6,9 @@ import (
 	"encoding/json"
 )
 
-// IDOfferSide is one side of a swap offer: an asset (64 hexadecimal digits; the id of ROOT is 64
-// zeros, and "ROOT" is accepted) and an amount in its base units, a decimal string.
+// IDOfferSide is one side of a swap offer: an asset (64 lowercase hexadecimal digits; the id of ROOT
+// is 64 zeros, and "ROOT" is accepted and mapped to it) and an amount in its base units, a decimal
+// string. Offers read back from the module (the preview, the summary) always name the 64-digit id.
 type IDOfferSide struct {
 	Asset  string `json:"asset"`
 	Amount string `json:"amount"`
@@ -79,6 +80,7 @@ type IDSignedOffer struct {
 // DraftOffer makes the maker's terms and returns them for review. The offer is signed under its
 // own tag, so no signature of a transaction can be mistaken for an offer's.
 func (c *IDChain) DraftOffer(ctx context.Context, terms IDOfferTerms) (*IDOffer, error) {
+	terms.Give.Asset, terms.Want.Asset = AssetID(terms.Give.Asset), AssetID(terms.Want.Asset)
 	var out struct {
 		ID             string         `json:"id"`
 		Preview        IDOfferPreview `json:"preview"`

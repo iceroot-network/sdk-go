@@ -125,6 +125,23 @@ func (c *IDChain) AddressText(ctx context.Context, address string) (string, erro
 	return result, err
 }
 
+// ROOT is the name a caller may give for the asset ROOT where an asset is asked for. The module
+// knows ROOT only by its id, 64 zeros (RootAssetID): every draft and offer of this package maps
+// "ROOT" to that id before the module sees it.
+const ROOT = "ROOT"
+
+// RootAssetID is the id of ROOT as an asset, 64 zeros.
+const RootAssetID = rootAsset
+
+// AssetID returns the asset id the module expects for asset: "ROOT" is RootAssetID, any other text
+// is returned as it is (the module checks it is 64 lowercase hexadecimal digits).
+func AssetID(asset string) string {
+	if asset == ROOT {
+		return RootAssetID
+	}
+	return asset
+}
+
 type hexBytes []byte
 
 func (b *hexBytes) UnmarshalJSON(value []byte) error {
@@ -150,6 +167,9 @@ func (c *IDChain) draft(ctx context.Context, operation, sender string, nonce uin
 	}
 	if o.NameListVersion != 0 {
 		options["nameListVersion"] = o.NameListVersion
+	}
+	if asset, ok := args["asset"].(string); ok {
+		args["asset"] = AssetID(asset)
 	}
 	args["chain"], args["sender"], args["nonce"], args["options"] = c.handle, sender, strconv.FormatUint(nonce, 10), options
 	if len(o.Configuration) != 0 {
@@ -185,7 +205,7 @@ func (c *IDChain) DraftTransfer(ctx context.Context, sender string, nonce uint64
 	return c.draft(ctx, "idDraftTransfer", sender, nonce, o, map[string]any{"outputs": outputs})
 }
 
-// DraftAssetTransfer prepares a transfer of asset (a 32-byte asset ID as lowercase hex).
+// DraftAssetTransfer prepares a transfer of asset (a 32-byte asset ID as lowercase hex, or "ROOT").
 // Amounts are in the asset's base units. The fee is in ROOT.
 func (c *IDChain) DraftAssetTransfer(ctx context.Context, sender string, nonce uint64, asset string, outputs []IDRecipient, o IDDraftOptions) (*IDDraft, error) {
 	return c.draft(ctx, "idDraftAssetTransfer", sender, nonce, o, map[string]any{"asset": asset, "outputs": outputs})

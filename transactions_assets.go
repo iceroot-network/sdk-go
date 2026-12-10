@@ -3,7 +3,7 @@ package iceroot
 import (
 	"context"
 	"strconv"
-	"strings"
+	"unicode"
 )
 
 // IDAssetMetadata is the pointer to the hosted document of a native asset: the document's URI
@@ -43,7 +43,7 @@ const (
 )
 
 // DraftBurnAsset prepares a burn of amount base units of asset (a 32-byte asset ID as lowercase
-// hex, or "ROOT"): the units leave the supply for good. To take them to another chain use
+// hex, or "ROOT", which is the 64-zero id): the units leave the supply for good. To take them to another chain use
 // DraftAssetExit. The fee is in ROOT. Read the network's fee floor for a burn from the draft's
 // Preview.FeeFloor: the relay's /network/fees answer can be 0 for a native burn.
 func (c *IDChain) DraftBurnAsset(ctx context.Context, sender string, nonce uint64, asset, amount string, o IDDraftOptions) (*IDDraft, error) {
@@ -85,11 +85,11 @@ func (c *IDChain) DraftAuthorityRenounce(ctx context.Context, sender string, non
 }
 
 // DraftAssetExit prepares the exit of amount base units of asset from this chain. The memo of
-// IDDraftOptions names the destination, and an exit without one (or with a memo of blanks only)
-// is refused as BuildRefused, problem "exit-needs-memo", before anything is built: the units
+// IDDraftOptions names the destination, and an exit without one (or with a memo that shows nothing:
+// blanks, no-break spaces, zero-width or other invisible characters only) is refused as BuildRefused, problem "exit-needs-memo", before anything is built: the units
 // would be lost. ROOT never exits.
 func (c *IDChain) DraftAssetExit(ctx context.Context, sender string, nonce uint64, asset, amount string, o IDDraftOptions) (*IDDraft, error) {
-	if strings.TrimSpace(o.Memo) == "" {
+	if !hasVisibleCharacter(o.Memo) {
 		return nil, buildRefused("an asset exit needs a memo naming its destination; nothing was built", "exit-needs-memo")
 	}
 	return c.draft(ctx, "idDraftAssetExit", sender, nonce, o, map[string]any{"asset": asset, "amount": amount})
@@ -195,6 +195,19 @@ func (s *SDK) HTLCHashLock(ctx context.Context, secret string) (string, error) {
 	var out string
 	err := s.call(ctx, "idHtlcHashLock", map[string]any{"secret": secret}, &out)
 	return out, err
+}
+
+// hasVisibleCharacter reports whether text holds a letter, a number, a punctuation mark or a symbol:
+// something a person reads. White space of any kind (a no-break space too) and the invisible
+// format characters (a zero-width space, a joiner, a byte-order mark) do not count, and neither
+// does a lone combining mark.
+func hasVisibleCharacter(text string) bool {
+	for _, r := range text {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsPunct(r) || unicode.IsSymbol(r) {
+			return true
+		}
+	}
+	return false
 }
 
 // buildRefused is the refusal of a builder, in the shape the module reports: BuildRefused with
