@@ -70,3 +70,21 @@ The Go package types no more of the finality routes than this wait needs. The fi
 `Transport.Send`. `SDK.FinalityCapabilities(ctx, profile, configuration)` gives the profile's
 capabilities once the relay's `/finality/configuration` answer is read: `finality` is among them
 exactly when the answer says the rules are enforced. For now it is read from the relay's own answer.
+
+## The relay's reads and the submission
+
+`IDChain.ConnectRelay(ctx, transport)` reads the relay's `/network/configuration`, holds the answer
+to the chain the profile pins (a relay of another chain is `WrongChain`) and returns an `IDRelay`.
+`IDRelay.Configuration` is the raw answer. `IDRelay.DraftOptions(ctx, transport, options)` adds the
+configuration and the network fees to the options of a draft, so that the draft follows the milestone
+in force (the asset release's switches, fee floors and limits) as the node does.
+
+`IDRelay.Read(ctx, transport, operation, args)` prepares one of the node's operations in the module,
+sends it through the transport (so the relay list, pacing and backoff above apply), and returns the
+answer decoded and checked: the stamp of its block, the chain, the shape of its fields. `Raw` also
+returns the body as it was sent. The typed reads are `AccountDetails` (nonce, pool nonce, name, the
+account's authentication record, which `PlanSigners` reads), `AccountLocks` (the open locks of an
+account, by role and kind, a page at a time) and `Lock`. `Submit` sends 1 to 40 signed transactions
+and returns the node's verdict for each: accepted, broadcast, excess and invalid (with a refusal
+reason). A transport failure after the request was sent can mean the transaction was accepted: look it
+up (`mempoolTransaction`, `blockTransaction`) before sending it again.

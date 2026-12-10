@@ -115,17 +115,36 @@ func main() {
 
 ### Wallet Transactions
 
+Every transaction type a user signs has a draft method on `IDChain`. The Go SDK carries all of them, including the validator operations, which are the desktop wallets' (the mobile and browser SDKs leave the validator operations out; an application on those platforms simply does not call them).
+
 | Method on `IDChain` | Operation |
 | --- | --- |
 | `DraftTransfer` | Send ROOT to 1 to 256 recipients |
 | `DraftAssetTransfer` | Send a native asset to 1 to 256 recipients (fee paid in ROOT) |
-| `DraftBurn` | Burn ROOT |
+| `DraftBurn`, `DraftBurnAsset` | Burn ROOT, or an amount of a native asset |
 | `DraftVote` | Set validator vote weights in basis points, or withdraw a vote with an empty list |
-| `DraftNameRegister` | Register an account name |
-| `DraftNameAuthorization` | Grant a claimant permission to claim a name |
-| `DraftNameClaim` | Claim a name using the holder's signed authorization |
+| `DraftNameRegister`, `DraftNameAuthorization`, `DraftNameClaim` | Register an account name; grant a claimant permission to claim it; claim it with the holder's signed authorization |
+| `DraftSecondKeyRegister` | Add a second key (afterwards every transaction needs both keys) |
+| `DraftKeyRotate` | Replace the account key or the second key |
+| `DraftMultisigRegister` | Make the account a multisig account (2 to 5 member keys, a threshold) |
+| `DraftShareDeclare` | Declare the share of rewards paid out and its interval |
+| `DraftValidatorRegister`, `DraftValidatorUpdate`, `DraftValidatorResign` | Register a validator (consensus and node keys), replace one of its keys, resign (`ResignTemporary`, `ResignPermanent`) or revoke a temporary resignation (`ResignRevoke`) |
+| `DraftAssetCreate`, `DraftAssetMetadataUpdate` | Create a native asset (its id is in `IDDraft.CreatedAsset` before anyone signs); set or remove its metadata pointer |
+| `DraftAuthorityPropose`, `DraftAuthorityAccept`, `DraftAuthorityCancel`, `DraftAuthorityRenounce` | Move or give up an asset's authority |
+| `DraftAssetExit` | Take an asset out of the chain; the memo names the destination and may not be blank |
+| `DraftTimeLockTransfer`, `DraftTimeLockClaim` | Pay entries that unlock at a slot (the ids of the locks are in `IDDraft.EscrowIDs`); claim unlocked ones |
+| `DraftHTLCLock`, `DraftHTLCClaim`, `DraftHTLCRefund` | Open a hash lock with an expiry height, claim it with the secret, refund it after expiry (`SDK.NewHTLCSecret`, `SDK.HTLCHashLock`) |
+| `DraftOffer`, `DraftSwap` | Sign an offer (an asset for an asset), and carry another's offer in a swap |
 
-Amounts are decimal strings in base units. Inspect `IDDraft.Preview` before calling `Sign` (or `Attach` for separately collected witnesses), submit `Bytes` through `Transport`, and release every draft after use. For name claims, sign the authorization with `SignNameAuthorization` and pass the returned fields with holder nonce and next block height to `DraftNameClaim`. Pass relay configuration and network fees in `IDDraftOptions` for live rules (offline drafts default to the first milestone; set `Assets` when drafting offline for chains with active assets).
+Amounts are decimal strings in base units. Inspect `IDDraft.Preview` before calling `Sign` (or `Witness` on each device and `Attach` for separately collected witnesses), submit `Bytes` through `Transport`, and release every draft after use. For name claims, sign the authorization with `SignNameAuthorization` and pass the returned fields with holder nonce and next block height to `DraftNameClaim`.
+
+- **Rules and fees.** Pass the relay's configuration and network fees in `IDDraftOptions` (`IDRelay.DraftOptions` does it) so that drafts follow the milestone in force: an operation whose switch is off is refused as the node refuses it (`BuildRefused`), and the fee is held to the floor. Without a relay answer, set `IDDraftOptions.Offline` (`IDOfflineRules`: asset fees, assets, time locks, hash locks, swaps, and the limits) for the rules of the asset release; nothing set means the first milestone, where none of its operations is in force. `CheckTimeLockMinimum`, `CheckHTLCExpiry` and `CheckOfferExpiry` apply the network's limits before anything is built. On the public testnet all four switches are on from height 1.
+- **Keys a transaction introduces.** `DraftSecondKeyRegister`, `DraftKeyRotate`, `DraftValidatorRegister` and `DraftValidatorUpdate` take an `IDNewKey`: an `*IDAccount` held in the same runtime (the module makes the proof of possession), or an `IDProvenKey` that `IDChain.ProveKey` made on the key's own device for the same sender and nonce.
+- **Who signs.** `IDChain.PlanSigners(details, keys...)` reads the account's record (the relay's `accountDetails` answer) and says which held keys sign: the account key, after a rotation the new key under the old address, both keys with a second key, a threshold of members for a multisig account. It refuses as `BuildRefused` (`missing-signers`) when the keys held are not enough, before a transaction the node would refuse is built. `IDSignerPlan.Options` sets the draft's signers. `IDChain.VerifyTransaction` checks every witness of signed bytes, and every proof of possession, against the keys that should have made them.
+- **Swaps.** An offer binds to the maker's confirmed nonce `N` (`IDOfferTerms.MakerNonce`), not `N+1`. The maker signs it (`IDOffer.Sign`, or `Witness` and `Attach` for several devices), shares the file (`IDSignedOffer.File`), and the taker reads it (`ReadOffer`, `ReadOfferBytes`), reviews its preview and carries it in `DraftSwap`. `IDChain.SwapOffer` reads the offer back out of a swap's bytes.
+- **Relay reads.** `IDChain.ConnectRelay(transport)` holds the relay's configuration and gives `IDRelay`: `AccountDetails` (the confirmed and the pool nonce, the account's record), `AccountLocks`, `Lock`, `Submit`, and `Read` and `Raw` for any other operation of the node's API. A transaction is submitted with `Submit`; after a transport failure look it up before sending it again.
+- **History.** `DecodeTransaction` reads signed bytes with the chain's decoder into an `IDTransactionSummary`; `ParseNodeTransaction` and `DecodeNodeTransaction` do the same for a node's answer asked with `includeRaw`. `IDTransactionSummary.Activity()` gives a label and lines (`recipient`, `burned`, `holder`, `lock`, ...) for every kind, for a history row.
+- **Vectors.** The asset group's operations, the key operations and the validator operations are replayed byte for byte against the vectors of Heartwood Core and of the Rust SDK, with synthetic and with real keys (see [testdata/vectors](testdata/vectors/README.md)).
 
 ### Votes, Transport & Finality
 
