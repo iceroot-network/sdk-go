@@ -30,7 +30,10 @@ type IDFee struct {
 // fee uses the floor. The default signing member is 0. Configuration and NetworkFees are the
 // same relay's /network/configuration and /network/fees answer bodies. NetworkFees requires a
 // Configuration held to the draft's chain. Without either answer, the builder uses the first milestone's fees and rules.
-// Assets and NameListVersion can select the corresponding rules for offline builds.
+// Assets, Offline and NameListVersion can select the corresponding rules for offline builds.
+//
+// A key operation or an account with a second key, a rotated key or a multisig record is not
+// signed by the key its address came from: take Signers and the sender from PlanSigners.
 type IDDraftOptions struct {
 	Memo            string
 	Fee             *IDFee
@@ -39,6 +42,31 @@ type IDDraftOptions struct {
 	NetworkFees     json.RawMessage
 	Assets          bool
 	NameListVersion uint32
+	// Offline selects the asset release's rules for a build with no Configuration: which of
+	// its operations are in force and the fee surcharges. A Configuration, when given, decides
+	// instead.
+	Offline *IDOfflineRules
+}
+
+// IDOfflineRules are the rules of the asset release for a build that has no relay answer. The
+// switches are the milestone's seedbed.assets, seedbed.timeLocks, seedbed.htlc and seedbed.swaps:
+// an operation whose switch is off is refused as BuildRefused, problem "not-in-force". A live
+// network states its own values in /network/configuration: pass that as Configuration instead.
+type IDOfflineRules struct {
+	// AssetFees uses the first milestone's fee schedule with the asset release's surcharges at
+	// the specification's base rate (assets.md section 8) instead of the plain first milestone.
+	AssetFees bool `json:"assetFees"`
+	// Assets, TimeLocks, HTLC and Swaps are the four switches.
+	Assets    bool `json:"assets"`
+	TimeLocks bool `json:"timeLocks"`
+	HTLC      bool `json:"htlc"`
+	Swaps     bool `json:"swaps"`
+	// TimeLockMaxEntries is timeLocks.maxEntries; zero means 256.
+	TimeLockMaxEntries uint16 `json:"timeLockMaxEntries,omitempty"`
+	// TimeLockMinWholeUnits is timeLocks.minEntryWholeUnits, for CheckTimeLockMinimum.
+	TimeLockMinWholeUnits *uint64 `json:"timeLockMinWholeUnits,omitempty"`
+	// HTLCMinLockBlocks is htlc.minLockBlocks, for CheckHTLCExpiry.
+	HTLCMinLockBlocks *uint32 `json:"htlcMinLockBlocks,omitempty"`
 }
 
 // IDTransactionPreview describes what a draft will commit to when signed. An operation's
@@ -60,8 +88,15 @@ type IDDraft struct {
 	Preview        IDTransactionPreview
 	UnsignedBytes  []byte
 	SigningPayload []byte
-	sdk            *SDK
-	handle         uint32
+	// CreatedAsset is the id (64 hexadecimal digits) an ASSET_CREATE gives the new asset, known
+	// before anyone signs; empty for every other operation.
+	CreatedAsset string
+	// EscrowIDs are the ids of the locks the transaction opens: one per entry of a
+	// TIME_LOCK_TRANSFER, the transaction's own id for an HTLC_LOCK; empty for every other
+	// operation. A claim or a refund names these.
+	EscrowIDs []string
+	sdk       *SDK
+	handle    uint32
 }
 
 // IDSigner pairs a member index with a key held in the same runtime as the draft.
@@ -123,11 +158,16 @@ func (c *IDChain) draft(ctx context.Context, operation, sender string, nonce uin
 	if len(o.NetworkFees) != 0 {
 		args["networkFees"] = o.NetworkFees
 	}
+	if o.Offline != nil {
+		args["offline"] = o.Offline
+	}
 	var result struct {
 		ID             string               `json:"id"`
 		Preview        IDTransactionPreview `json:"preview"`
 		UnsignedBytes  hexBytes             `json:"unsignedBytes"`
 		SigningPayload hexBytes             `json:"signingPayload"`
+		CreatedAsset   string               `json:"createdAsset"`
+		EscrowIDs      []string             `json:"escrowIds"`
 		Handle         uint32               `json:"handle"`
 	}
 	if err := c.sdk.call(ctx, operation, args, &result); err != nil {
@@ -135,7 +175,8 @@ func (c *IDChain) draft(ctx context.Context, operation, sender string, nonce uin
 	}
 	return &IDDraft{
 		ID: result.ID, Preview: result.Preview, UnsignedBytes: result.UnsignedBytes,
-		SigningPayload: result.SigningPayload, sdk: c.sdk, handle: result.Handle,
+		SigningPayload: result.SigningPayload, CreatedAsset: result.CreatedAsset,
+		EscrowIDs: result.EscrowIDs, sdk: c.sdk, handle: result.Handle,
 	}, nil
 }
 
@@ -150,7 +191,7 @@ func (c *IDChain) DraftAssetTransfer(ctx context.Context, sender string, nonce u
 	return c.draft(ctx, "idDraftAssetTransfer", sender, nonce, o, map[string]any{"asset": asset, "outputs": outputs})
 }
 
-// DraftBurn prepares a ROOT burn in base units.
+// DraftBurn prepares a ROOT burn in base units. To burn a native asset use DraftBurnAsset.
 func (c *IDChain) DraftBurn(ctx context.Context, sender string, nonce uint64, amount string, o IDDraftOptions) (*IDDraft, error) {
 	return c.draft(ctx, "idDraftBurn", sender, nonce, o, map[string]any{"amount": amount})
 }
@@ -219,6 +260,18 @@ func (d *IDDraft) Sign(ctx context.Context, signers ...IDSigner) (IDSignedTransa
 // Attach assembles a transaction from the collected witnesses for this draft.
 func (d *IDDraft) Attach(ctx context.Context, witnesses []IDWitness) (IDSignedTransaction, error) {
 	return d.signed(ctx, "idDraftAttach", map[string]any{"witnesses": witnesses})
+}
+
+// Witness makes the witness entry of member with account's key, for a transaction several keys
+// sign (a second key or a multisig account), to be put together with Attach. The entry carries the
+// account's public key exactly when the transaction does (member 0 of a transaction with nonce 1).
+func (d *IDDraft) Witness(ctx context.Context, member uint8, account *IDAccount) (IDWitness, error) {
+	if account == nil || account.sdk != d.sdk {
+		return IDWitness{}, &Error{Code: "KeyReleased", Message: "the signing key must belong to this runtime"}
+	}
+	var out IDWitness
+	err := d.sdk.call(ctx, "idDraftWitness", map[string]any{"draft": d.handle, "member": member, "key": account.handle}, &out)
+	return out, err
 }
 
 // Release discards the held transaction draft.

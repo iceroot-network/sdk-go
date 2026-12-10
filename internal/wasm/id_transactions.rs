@@ -40,7 +40,8 @@ use iceroot_sdk_bindings::id::offer::{Offer, SignedOffer, hash_lock, new_secret}
 use iceroot_sdk_bindings::id::{hex_encode, signer};
 use iceroot_sdk_bindings::{BindingError, Result};
 use iceroot_sdk_id::relay::MilestoneFacts;
-use iceroot_sdk_id::wire::{SeedbedFeatures, TimeLockBounds};
+use iceroot_sdk_id::IdTransaction;
+use iceroot_sdk_id::wire::{Operation, SeedbedFeatures, TimeLockBounds, TxRules};
 use serde_json::{Value, json};
 
 use crate::dispatch::{bytes, field, number, optional_number, parsed, profile, raw, text};
@@ -136,6 +137,10 @@ impl IdState {
                 Ok(Value::Null)
             }
             "idAccountSigner" => self.account_signer(v),
+            "idKeyProve" => {
+                let builder = transaction_builder(self.chain(v)?, v)?;
+                parsed(builder.prove(text(v, "role")?, self.key(v)?)?)
+            }
             "idCheckTimeLockMinimum" => {
                 let builder = check_builder(self.chain(v)?, v)?;
                 let decimals = u8::try_from(number(v, "decimals")?)
@@ -164,6 +169,23 @@ impl IdState {
                 let signed = decode_transaction(chain, v)?;
                 signed.verify_signers(chain, &self.signing_keys(v)?)?;
                 Ok(Value::Null)
+            }
+            "idTransactionOffer" => {
+                // The maker's offer a swap carries, as a signed offer: its terms and witness.
+                let chain = self.chain(v)?;
+                let facts = read_facts(chain, v)?;
+                let rules = TxRules {
+                    seedbed: facts.seedbed,
+                    time_locks: facts.time_locks,
+                    ..TxRules::default()
+                };
+                let read = IdTransaction::decode(&bytes(v, "bytes")?, &rules)
+                    .map_err(BindingError::from)?;
+                let Operation::Swap(swap) = &read.inner().unsigned().operation else {
+                    return Err(BindingError::argument("the transaction is not a swap"));
+                };
+                let offer = SignedOffer::from_bytes(chain, &swap.to_bytes())?;
+                self.hold_signed_offer(offer)
             }
             "idSigningFacts" => {
                 let schedule = FeeScheduleHandle::from_next_block_fees(&raw(v, "networkFees")?)?;
@@ -202,6 +224,17 @@ impl IdState {
         })
     }
 
+    /// A key a key operation introduces, with its proof of possession for the slot `role`: the
+    /// request's `name` is `{ publicKey, proof }` made elsewhere, or the handle of a held key
+    /// whose proof is made here, bound to the builder's sender, nonce and chain.
+    fn proven(&self, builder: &Builder, v: &Value, name: &str, role: &str) -> Result<String> {
+        let given = field(v, name)?;
+        if given.is_object() {
+            return Ok(given.to_string());
+        }
+        builder.prove(role, self.key_named(v, name)?)
+    }
+
     fn build_transaction(&mut self, op: &str, v: &Value) -> Result<Value> {
         if self.drafts.len() >= MAX_HELD {
             return Err(held_full("drafts"));
@@ -222,7 +255,7 @@ impl IdState {
                 text(v, "nextHeight")?,
             )?,
             "idDraftSecondKeyRegister" => {
-                let proven = builder.prove("second", self.key_named(v, "secondKey")?)?;
+                let proven = self.proven(&builder, v, "secondKey", "second")?;
                 builder.second_key_register(&proven)?
             }
             "idDraftKeyRotate" => {
@@ -233,7 +266,7 @@ impl IdState {
                         "a rotation target is \"account\" or \"second\"",
                     ));
                 }
-                let proven = builder.prove(target, self.key_named(v, "newKey")?)?;
+                let proven = self.proven(&builder, v, "newKey", target)?;
                 builder.key_rotate(target, &proven)?
             }
             "idDraftMultisigRegister" => {
@@ -249,8 +282,8 @@ impl IdState {
                 builder.share_declare(share, days, text(v, "payout")?)?
             }
             "idDraftValidatorRegister" => {
-                let consensus = builder.prove("consensus", self.key_named(v, "consensusKey")?)?;
-                let node = builder.prove("node", self.key_named(v, "nodeKey")?)?;
+                let consensus = self.proven(&builder, v, "consensusKey", "consensus")?;
+                let node = self.proven(&builder, v, "nodeKey", "node")?;
                 let name = match v.get("name") {
                     None | Some(Value::Null) => None,
                     Some(_) => Some(text(v, "name")?),
@@ -264,7 +297,7 @@ impl IdState {
                         "a validator key slot is \"consensus\" or \"node\"",
                     ));
                 }
-                let proven = builder.prove(slot, self.key_named(v, "newKey")?)?;
+                let proven = self.proven(&builder, v, "newKey", slot)?;
                 builder.validator_update(slot, &proven)?
             }
             "idDraftValidatorResign" => builder.validator_resign(text(v, "kind")?)?,
@@ -542,21 +575,23 @@ fn merge(mut base: Value, extra: Value) -> Value {
     base
 }
 
-/// The transaction of the request's `bytes`, read under the milestone of the request's
-/// `configuration` (a relay's `/network/configuration` body); without one, under the request's
-/// `offline` rules, or with every switch of the asset release on: what a history reader needs to
-/// read any transaction a network has accepted.
-fn decode_transaction(chain: &IdChainHandle, v: &Value) -> Result<Signed> {
-    let wire = bytes(v, "bytes")?;
-    let facts = match v.get("configuration") {
+/// The milestone a transaction is read under: the request's `configuration` (a relay's
+/// `/network/configuration` body) or, without one, its `offline` rules with every switch of the
+/// asset release on unless they say otherwise: what a history reader needs to read any
+/// transaction a network has accepted.
+fn read_facts(chain: &IdChainHandle, v: &Value) -> Result<MilestoneFacts> {
+    match v.get("configuration") {
         Some(configuration) if !configuration.is_null() => {
             let mut relay = RelaySession::new(chain.profile(), &chain.chain().network().name)?;
             relay.accept_configuration(200, "", configuration.to_string().as_bytes())?;
-            relay.milestone_facts()?
+            relay.milestone_facts()
         }
-        _ => offline_facts(v.get("offline"), true)?,
-    };
-    Signed::decode_under(&wire, &facts)
+        _ => offline_facts(v.get("offline"), true),
+    }
+}
+
+fn decode_transaction(chain: &IdChainHandle, v: &Value) -> Result<Signed> {
+    Signed::decode_under(&bytes(v, "bytes")?, &read_facts(chain, v)?)
 }
 
 /// The milestone facts of an offline build or read, from `offline` (`{ assets, timeLocks, htlc,
