@@ -13,7 +13,8 @@
 @@ -29,6 +29,7 @@
  [dependencies]
  iceroot-sdk.workspace = true
- iceroot-sdk-bindings.workspace = true
+-iceroot-sdk-bindings.workspace = true
++iceroot-sdk-bindings = { workspace = true, features = ["validator-builders"] }
 +iceroot-sdk-id.workspace = true
  serde_json.workspace = true
  zeroize.workspace = true

@@ -320,7 +320,7 @@ func TestAllTypesNativeAssets(t *testing.T) {
 			t.Fatalf("exit with memo %q: %v", memo, err)
 		}
 	}
-	if _, err := e.chain.DraftAssetExit(ctx, bob.Address, 9, tnRoot, "3", e.withMemo("ethereum:0xabc")); errorCode(err) != "BuildRefused" {
+	if _, err := e.chain.DraftAssetExit(ctx, bob.Address, 9, tnRoot, "3", e.withMemo("ethereum:0xabc")); problemOf(err) != "root-cannot-exit" {
 		t.Fatalf("ROOT never exits: %v", err)
 	}
 	exit := e.mustDraft(e.chain.DraftAssetExit(ctx, bob.Address, 9, asset, "3", e.withMemo("ethereum:0xabc")))
@@ -328,6 +328,21 @@ func TestAllTypesNativeAssets(t *testing.T) {
 	if read.Memo != "ethereum:0xabc" || !hasLine(activity, "exited", "", asset, "3") {
 		t.Fatalf("exit row: %+v", activity)
 	}
+}
+
+// problemOf is the problem named in the details of a BuildRefused, empty for any other error.
+func problemOf(err error) string {
+	var refused *Error
+	if !asError(err, &refused) || refused.Code != "BuildRefused" {
+		return ""
+	}
+	var details struct {
+		Problem string `json:"problem"`
+	}
+	if json.Unmarshal(refused.Details, &details) != nil {
+		return ""
+	}
+	return details.Problem
 }
 
 func asError(err error, target **Error) bool {
@@ -352,7 +367,7 @@ func TestAllTypesTimeLocksAndHashLocks(t *testing.T) {
 		t.Fatal(err)
 	}
 	small := []IDTimeLockEntry{{Address: bob.Address, Amount: "999999", UnlockSlot: 100}}
-	if err := e.chain.CheckTimeLockMinimum(ctx, alice.Address, 6, small, e.opts()); errorCode(err) != "BuildRefused" {
+	if err := e.chain.CheckTimeLockMinimum(ctx, alice.Address, 6, small, e.opts()); problemOf(err) != "time-lock-entry-below-minimum" {
 		t.Fatalf("an entry below a whole unit: %v", err)
 	}
 	lock := e.mustDraft(e.chain.DraftTimeLockTransfer(ctx, alice.Address, 5, asset, entries, e.opts()))
@@ -385,7 +400,7 @@ func TestAllTypesTimeLocksAndHashLocks(t *testing.T) {
 	if sum := sha256.Sum256(mustHex(t, secret)); hex.EncodeToString(sum[:]) != hashLock {
 		t.Fatal("the hash lock is not the SHA-256 of the secret")
 	}
-	if err = e.chain.CheckHTLCExpiry(ctx, alice.Address, 100, 150, e.opts()); errorCode(err) != "BuildRefused" {
+	if err = e.chain.CheckHTLCExpiry(ctx, alice.Address, 100, 150, e.opts()); problemOf(err) != "htlc-expiry-too-soon" {
 		t.Fatalf("an expiry 50 blocks away (the network wants 900): %v", err)
 	}
 	if err = e.chain.CheckHTLCExpiry(ctx, alice.Address, 100, 1000, e.opts()); err != nil {
@@ -477,7 +492,7 @@ func TestAllTypesSwap(t *testing.T) {
 	if err = e.chain.CheckOfferExpiry(ctx, 4999, 5000); err != nil {
 		t.Fatal(err)
 	}
-	if err = e.chain.CheckOfferExpiry(ctx, 5000, 5000); errorCode(err) != "BuildRefused" {
+	if err = e.chain.CheckOfferExpiry(ctx, 5000, 5000); problemOf(err) != "offer-expired" {
 		t.Fatalf("an offer open at its expiry height: %v", err)
 	}
 

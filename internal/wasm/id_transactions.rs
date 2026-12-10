@@ -640,6 +640,8 @@ fn offline_facts(offline: Option<&Value>, all_on_by_default: bool) -> Result<Mil
             ),
         },
         htlc_min_lock_blocks: optional_number(offline, "htlcMinLockBlocks")?,
+        // No offline minimum: a burn of ROOT is held to it where a checked configuration states it.
+        burn_minimum: None,
         name_list_version: None,
     })
 }
