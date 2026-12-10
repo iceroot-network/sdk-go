@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // IDTransactionSummary is a signed transaction read back from its bytes with the chain's own
@@ -145,12 +146,25 @@ type activitySide struct {
 	Amount string `json:"amount"`
 }
 
-// Activity writes the transaction as a history row for every kind of operation: the transfers
+// Activity writes the transaction as a history row, from the sender's side (see ActivityFor), for every kind of operation: the transfers
 // (ROOT or a native asset), burns, votes, names, key operations (second key, rotation, multisig),
 // a validator's operations, the asset group (create, metadata, authority, exit), time locks, hash
 // locks and swaps. A kind this package does not know has the label "unknown operation" and no
 // lines; its Operation is still the raw JSON.
 func (s IDTransactionSummary) Activity() (IDActivity, error) {
+	return s.ActivityFor("")
+}
+
+// ActivityFor is Activity as viewer (an address) reads it. Only a swap reads differently: its
+// transaction is the taker's, so the sender's row says "received" what the maker gave and "paid"
+// what the maker wanted, with the maker as the counterparty, and the maker's own row says "gave"
+// and "got" with the taker (the sender) as the counterparty. Any other viewer, or none, reads the
+// sender's side.
+//
+// A row made from the transaction's bytes alone has no amounts for the claims and the refund of
+// locks, because the amount of a lock is in the lock; WithNodeOperations adds them from the
+// node's own answer.
+func (s IDTransactionSummary) ActivityFor(viewer string) (IDActivity, error) {
 	activity := IDActivity{ID: s.ID, Kind: s.Kind, Sender: s.Sender, Nonce: s.Nonce, Fee: s.Fee, Memo: s.Memo}
 	add := func(line IDActivityLine) { activity.Lines = append(activity.Lines, line) }
 	read := func(target any) error {
@@ -437,6 +451,13 @@ func (s IDTransactionSummary) Activity() (IDActivity, error) {
 			return activity, err
 		}
 		activity.Label = "swap"
+		if viewer != "" && viewer == op.Offer.Maker && viewer != s.Sender {
+			// The maker gave what the offer gives and got what it wants, from the taker (the sender).
+			activity.Label = "swap (offer taken)"
+			add(IDActivityLine{Role: "gave", Address: s.Sender, Asset: op.Offer.Give.Asset, Amount: op.Offer.Give.Amount, Note: "offer " + op.Offer.ID})
+			add(IDActivityLine{Role: "got", Address: s.Sender, Asset: op.Offer.Want.Asset, Amount: op.Offer.Want.Amount})
+			break
+		}
 		// The taker (the sender) receives what the maker gives and pays what the maker wants.
 		add(IDActivityLine{Role: "received", Address: op.Offer.Maker, Asset: op.Offer.Give.Asset, Amount: op.Offer.Give.Amount, Note: "offer " + op.Offer.ID})
 		add(IDActivityLine{Role: "paid", Address: op.Offer.Maker, Asset: op.Offer.Want.Asset, Amount: op.Offer.Want.Amount})
@@ -444,4 +465,64 @@ func (s IDTransactionSummary) Activity() (IDActivity, error) {
 		activity.Label = "unknown operation"
 	}
 	return activity, nil
+}
+
+// WithNodeOperations adds to the row the amounts that only the node knows: what each claim of a time
+// lock, each claim of a hash lock and each refund of a hash lock paid out, to whom, and in which
+// asset. The node lists one credit per lock, named by its lock id (operations of the type
+// TIME_LOCK_CLAIM, HTLC_CLAIM and HTLC_REFUND); each fills the "lock" line of that lock with the
+// credited account (Address), the Asset and the Amount. A credit whose lock the row does not name
+// is added as a line of its own. Rows of every other kind are returned as they are, and so is a
+// row when the node lists no credit. The receiver is not changed.
+func (a IDActivity) WithNodeOperations(operations []IDNodeOperation) IDActivity {
+	wanted := strings.ToUpper(strings.ReplaceAll(a.Kind, "-", "_"))
+	switch wanted {
+	case "TIME_LOCK_CLAIM", "HTLC_CLAIM", "HTLC_REFUND":
+	default:
+		return a
+	}
+	out := a
+	out.Lines = append([]IDActivityLine(nil), a.Lines...)
+	for _, operation := range operations {
+		if operation.Type != wanted || operation.Amount == nil {
+			continue
+		}
+		amount := strings.TrimPrefix(operation.Amount.Value, "+")
+		if amount == "" || strings.HasPrefix(amount, "-") {
+			continue
+		}
+		asset := operation.Amount.Currency.Metadata.AssetID
+		if asset == "" {
+			asset = rootAsset
+		}
+		lockID, _ := operation.Metadata["lock_id"].(string)
+		placed := false
+		for i := range out.Lines {
+			line := &out.Lines[i]
+			if line.Role == "lock" && line.Amount == "" && (lockID == "" || line.Note == lockID) {
+				line.Address, line.Asset, line.Amount = operation.Account.Address, asset, amount
+				placed = true
+				break
+			}
+		}
+		if !placed {
+			out.Lines = append(out.Lines, IDActivityLine{Role: "lock", Address: operation.Account.Address, Asset: asset, Amount: amount, Note: lockID})
+		}
+	}
+	return out
+}
+
+// NodeActivity is the history row of a node's transaction answer (asked with includeRaw) as viewer
+// (an address, or "" for the sender's side) reads it: the transaction decoded with the chain's own
+// decoder, written as an IDActivity, with the amounts the node lists for lock claims and refunds.
+func (c *IDChain) NodeActivity(ctx context.Context, transaction IDNodeTransaction, configuration json.RawMessage, viewer string) (IDActivity, error) {
+	summary, err := c.DecodeNodeTransaction(ctx, transaction, configuration)
+	if err != nil {
+		return IDActivity{}, err
+	}
+	activity, err := summary.ActivityFor(viewer)
+	if err != nil {
+		return IDActivity{}, err
+	}
+	return activity.WithNodeOperations(transaction.Operations), nil
 }

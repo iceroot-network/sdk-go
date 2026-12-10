@@ -1,0 +1,161 @@
+package iceroot
+
+import (
+	"encoding/hex"
+	"strings"
+	"testing"
+)
+
+func nodeOp(kind, address, value, asset, lockID string) IDNodeOperation {
+	op := IDNodeOperation{Type: kind, Status: "SUCCESS", Metadata: map[string]any{"lock_id": lockID}}
+	op.Account.Address = address
+	op.Amount = &struct {
+		Value    string     `json:"value"`
+		Currency IDCurrency `json:"currency"`
+	}{Value: value}
+	op.Amount.Currency.Symbol = "GLD"
+	op.Amount.Currency.Metadata.AssetID = asset
+	return op
+}
+
+// The claims and the refund of a lock carry the lock's id and nothing else: the amount, the asset
+// and the account paid come from the node's operations.
+func TestHistoryRowsOfLockClaimsHaveAmounts(t *testing.T) {
+	e := newTNEnv(t)
+	ctx := t.Context()
+	alice, bob := e.account("alice"), e.account("bob")
+	asset := strings.Repeat("a1", 32)
+	sign := func(a *IDAccount) IDSigner { return IDSigner{Account: a} }
+
+	node := func(draft *IDDraft, signer *IDAccount, operations ...IDNodeOperation) IDNodeTransaction {
+		t.Helper()
+		signed, err := draft.Sign(ctx, sign(signer))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var n IDNodeTransaction
+		n.TransactionIdentifier.Hash = signed.ID
+		n.Metadata.Raw = hex.EncodeToString(signed.Bytes)
+		n.Operations = append([]IDNodeOperation{nodeOp("FEE", signer.Address, "-31250000000000", "", "")}, operations...)
+		return n
+	}
+
+	entries := []IDTimeLockEntry{{Address: bob.Address, Amount: "5000000", UnlockSlot: 100}, {Address: bob.Address, Amount: "1000000", UnlockSlot: 120}}
+	lock := e.mustDraft(e.chain.DraftTimeLockTransfer(ctx, alice.Address, 5, asset, entries, e.opts()))
+	defer lock.Release(ctx)
+
+	// TIME_LOCK_CLAIM of both locks: each line gets the amount of its own lock, whatever the node's order.
+	claim := e.mustDraft(e.chain.DraftTimeLockClaim(ctx, bob.Address, 5, asset, lock.EscrowIDs, e.opts()))
+	defer claim.Release(ctx)
+	row, err := e.chain.NodeActivity(ctx, node(claim, bob,
+		nodeOp("TIME_LOCK_CLAIM", bob.Address, "1000000", asset, lock.EscrowIDs[1]),
+		nodeOp("TIME_LOCK_CLAIM", bob.Address, "5000000", asset, lock.EscrowIDs[0])), e.idRelay.Configuration, bob.Address)
+	if err != nil || row.Label != "claim time locks" || len(row.Lines) != 2 {
+		t.Fatalf("%+v %v", row, err)
+	}
+	for i, want := range []string{"5000000", "1000000"} {
+		line := row.Lines[i]
+		if line.Role != "lock" || line.Note != lock.EscrowIDs[i] || line.Amount != want || line.Asset != asset || line.Address != bob.Address {
+			t.Fatalf("line %d: %+v", i, line)
+		}
+	}
+
+	// A row made without the node's operations is what Activity gives: the lock ids, no amounts.
+	bare, err := e.chain.DecodeNodeTransaction(ctx, node(claim, bob), e.idRelay.Configuration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, _ := bare.Activity()
+	if len(plain.Lines) != 2 || plain.Lines[0].Amount != "" {
+		t.Fatalf("%+v", plain)
+	}
+	merged := plain.WithNodeOperations(nil)
+	if len(merged.Lines) != 2 || merged.Lines[0].Amount != "" {
+		t.Fatalf("no credits listed: %+v", merged)
+	}
+	if again := plain.WithNodeOperations([]IDNodeOperation{nodeOp("TIME_LOCK_CLAIM", bob.Address, "9", asset, lock.EscrowIDs[0])}); plain.Lines[0].Amount != "" || again.Lines[0].Amount != "9" {
+		t.Fatalf("the receiver was changed: %+v / %+v", plain, again)
+	}
+
+	// HTLC_LOCK, HTLC_CLAIM and HTLC_REFUND, with the credit of a ROOT lock too (no asset id on the currency).
+	secret, _ := e.s.NewHTLCSecret(ctx)
+	hashLock, _ := e.s.HTLCHashLock(ctx, secret)
+	htlc := e.mustDraft(e.chain.DraftHTLCLock(ctx, alice.Address, 6, asset, bob.Address, "2000000", hashLock, 1000, e.opts()))
+	defer htlc.Release(ctx)
+	hclaim := e.mustDraft(e.chain.DraftHTLCClaim(ctx, bob.Address, 6, asset, htlc.ID, secret, e.opts()))
+	defer hclaim.Release(ctx)
+	row, err = e.chain.NodeActivity(ctx, node(hclaim, bob, nodeOp("HTLC_CLAIM", bob.Address, "+2000000", asset, htlc.ID)), e.idRelay.Configuration, "")
+	if err != nil || row.Label != "claim hash lock" || !hasLine(row, "lock", bob.Address, asset, "2000000") || row.Lines[0].Note != htlc.ID {
+		t.Fatalf("%+v %v", row, err)
+	}
+	refund := e.mustDraft(e.chain.DraftHTLCRefund(ctx, alice.Address, 7, asset, htlc.ID, e.opts()))
+	defer refund.Release(ctx)
+	row, err = e.chain.NodeActivity(ctx, node(refund, alice, nodeOp("HTLC_REFUND", alice.Address, "2000000", asset, htlc.ID)), e.idRelay.Configuration, alice.Address)
+	if err != nil || row.Label != "refund hash lock" || !hasLine(row, "lock", alice.Address, asset, "2000000") {
+		t.Fatalf("%+v %v", row, err)
+	}
+	rootClaim := e.mustDraft(e.chain.DraftHTLCClaim(ctx, bob.Address, 6, tnRoot, htlc.ID, secret, e.opts()))
+	defer rootClaim.Release(ctx)
+	row, err = e.chain.NodeActivity(ctx, node(rootClaim, bob, nodeOp("HTLC_CLAIM", bob.Address, "5", "", htlc.ID)), e.idRelay.Configuration, "")
+	if err != nil || !hasLine(row, "lock", bob.Address, tnRoot, "5") {
+		t.Fatalf("a ROOT credit: %+v %v", row, err)
+	}
+	// The debit of the fee is never taken for a payout, and an answer without includeRaw says so.
+	if row.Lines[0].Amount == "-31250000000000" || len(row.Lines) != 1 {
+		t.Fatalf("%+v", row)
+	}
+	noRaw := node(rootClaim, bob)
+	noRaw.Metadata.Raw = ""
+	if _, err = e.chain.NodeActivity(ctx, noRaw, e.idRelay.Configuration, ""); errorCode(err) != "InvalidArgument" {
+		t.Fatalf("no raw: %v", err)
+	}
+	// A kind that is not a claim is returned as it is.
+	transfer := e.mustDraft(e.chain.DraftTransfer(ctx, bob.Address, 9, []IDRecipient{{Address: alice.Address, Amount: "3"}}, e.opts()))
+	defer transfer.Release(ctx)
+	row, err = e.chain.NodeActivity(ctx, node(transfer, bob, nodeOp("TRANSFER", alice.Address, "3", "", "")), e.idRelay.Configuration, "")
+	if err != nil || len(row.Lines) != 1 || !hasLine(row, "recipient", alice.Address, tnRoot, "3") {
+		t.Fatalf("%+v %v", row, err)
+	}
+}
+
+// A swap is one transaction, the taker's: each side reads it from its own side.
+func TestSwapRowReadsFromBothSides(t *testing.T) {
+	e := newTNEnv(t)
+	ctx := t.Context()
+	maker, taker, other := e.account("maker"), e.account("taker"), e.account("other")
+	asset := strings.Repeat("b2", 32)
+	offer, err := e.chain.DraftOffer(ctx, IDOfferTerms{Maker: maker.Address, Give: IDOfferSide{Asset: asset, Amount: "500"}, Want: IDOfferSide{Asset: "ROOT", Amount: "9000"}, ExpiryHeight: 5000, MakerNonce: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer offer.Release(ctx)
+	signedOffer, err := offer.Sign(ctx, false, IDSigner{Account: maker})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer signedOffer.Release(ctx)
+	swap := e.mustDraft(e.chain.DraftSwap(ctx, taker.Address, 3, signedOffer, e.opts()))
+	defer swap.Release(ctx)
+	signed, err := swap.Sign(ctx, IDSigner{Account: taker})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := e.chain.DecodeTransaction(ctx, signed.Bytes, e.idRelay.Configuration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, viewer := range []string{"", taker.Address, other.Address} {
+		row, _ := read.ActivityFor(viewer)
+		if !hasLine(row, "received", maker.Address, asset, "500") || !hasLine(row, "paid", maker.Address, tnRoot, "9000") || row.Label != "swap" {
+			t.Fatalf("viewer %q: %+v", viewer, row)
+		}
+	}
+	row, err := read.ActivityFor(maker.Address)
+	if err != nil || row.Label != "swap (offer taken)" || len(row.Lines) != 2 ||
+		!hasLine(row, "gave", taker.Address, asset, "500") || !hasLine(row, "got", taker.Address, tnRoot, "9000") {
+		t.Fatalf("the maker's row: %+v %v", row, err)
+	}
+	if plain, _ := read.Activity(); !hasLine(plain, "received", maker.Address, asset, "500") {
+		t.Fatalf("Activity is the sender's row: %+v", plain)
+	}
+}
