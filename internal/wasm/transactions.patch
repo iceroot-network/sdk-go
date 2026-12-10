@@ -1,14 +1,34 @@
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -705,6 +705,7 @@
+  "hex",
+  "iceroot-sdk",
+  "iceroot-sdk-bindings",
++ "iceroot-sdk-id",
+  "serde_json",
+  "zeroize",
+ ]
+--- a/crates/iceroot-sdk-ffi/Cargo.toml
++++ b/crates/iceroot-sdk-ffi/Cargo.toml
+@@ -29,6 +29,7 @@
+ [dependencies]
+ iceroot-sdk.workspace = true
+ iceroot-sdk-bindings.workspace = true
++iceroot-sdk-id.workspace = true
+ serde_json.workspace = true
+ zeroize.workspace = true
+ hex.workspace = true
 --- a/crates/iceroot-sdk-ffi/src/id.rs
 +++ b/crates/iceroot-sdk-ffi/src/id.rs
-@@ -37,12 +37,17 @@
+@@ -40,12 +40,21 @@
      bytes, field, number, optional_number, parsed, profile, raw, secret_bytes, secret_text, text,
  };
-
+ 
 -/// The chains and ML-DSA-65 keys of a session, by handle.
 +#[path = "id_transactions.rs"]
 +mod id_transactions;
 +
-+/// The chains, keys and drafts of a session, by handle.
++/// The chains, keys, drafts, offers, relays and calls of a session, by handle.
  #[derive(Default)]
  pub(crate) struct IdState {
      keys: BTreeMap<u32, IdKey>,
@@ -16,11 +36,15 @@
      waits: BTreeMap<u32, WaitEntry>,
 +    drafts: BTreeMap<u32, iceroot_sdk_bindings::id::build::Draft>,
 +    authorizations: BTreeMap<u32, (u32, iceroot_sdk_bindings::id::build::Authorization)>,
++    offers: BTreeMap<u32, iceroot_sdk_bindings::id::offer::Offer>,
++    signed_offers: BTreeMap<u32, iceroot_sdk_bindings::id::offer::SignedOffer>,
++    relays: BTreeMap<u32, RelaySession>,
++    calls: BTreeMap<u32, iceroot_sdk_bindings::id::api::PreparedCall>,
      next: u32,
  }
-
-@@ -252,7 +257,7 @@
-                 let with = profile_with_finality(&profile(v)?, text(v, "configuration")?)?;
+ 
+@@ -259,7 +268,7 @@
+                 let with = profile_with_milestone(&profile(v)?, text(v, "configuration")?)?;
                  Ok(json!({"capabilities": iceroot_sdk_bindings::profile::capabilities(&with)}))
              }
 -            _ => Err(BindingError::argument("unknown operation")),
