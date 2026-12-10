@@ -44,7 +44,20 @@ The finality tests (`finality_test.go`) answer from `testdata/v2`: byte for byte
 hand-written answers of the Rust client (`crates/iceroot-sdk-api/tests/fixtures/v2` of sdk-rust, same file
 names), with a local relay and no network. They run on the embedded module, so rebuild it first when the
 Rust revision moved. The wallet drafts also replay the frozen transaction and name signatures
-in [testdata/vectors](../testdata/vectors/README.md).
+in [testdata/vectors](../testdata/vectors/README.md): `ac_vectors_test.go` rebuilds the asset group's
+operations (assets, authorities, exit, time locks, hash locks, swaps) from Heartwood Core's vectors, with
+synthetic keys by the record's id and with real keys by the signed bytes; `keyops_vectors_test.go` rebuilds the key
+and validator operations of the Rust SDK's I02 vectors. `all_types_test.go`, `key_flows_test.go`, `relay_test.go`
+and `history_test.go` build every user transaction type on the public testnet's rules and fees
+(`testdata/v2/network-configuration.testnet.answer.json`, `network-fees.testnet.answer.json`, the relay's
+own answers), sign it with real keys, verify, decode and write the history row. Signatures and
+proofs of possession are hedged, so those tests compare ids of the unsigned bytes and verify
+signatures rather than compare signed bytes, except where the vectors are replayed with zero
+randomness.
+
+The module's transaction dispatch is `internal/wasm/id_transactions.rs` and its patch to the Rust
+revision, `internal/wasm/transactions.patch`; the patch also adds the `iceroot-sdk-id` dependency
+to the FFI crate (and `Cargo.lock`) for the asset release's rules.
 
 The vector script compiles the Rust vector runners for `wasm32-wasip1` and runs their assertions
 with wazero. It includes the recovery phrase and keystore vectors, the vote selections and modes,
