@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"strconv"
 )
 
 // IDRelay is the client of one relay's node API, held to the chain of an IDChain: the module builds
@@ -242,6 +243,11 @@ func (r *IDRelay) AccountLocks(ctx context.Context, t *Transport, address string
 // IDLock is a lock as the relay's lock read shows it: whichever kind, with its state ("open",
 // "claimed" or "refunded"), the unlock slot of a time lock, and the hash lock, expiry height and
 // revealed secret of a hash lock.
+//
+// A hash lock's sender may refund it only once ExpiryFinal is true: the finalized height has
+// reached ExpiryHeight. The tip passing ExpiryHeight is not enough, and the node refuses an
+// earlier refund as htlc_not_expired (the finalized height trails the tip by minutes). ExpiryFinal
+// is nil for a time lock. CheckRefund and RefundOpen apply this rule.
 type IDLock struct {
 	LockID       string     `json:"lock_id"`
 	Kind         string     `json:"kind"`
@@ -256,6 +262,42 @@ type IDLock struct {
 	ExpiryHeight *uint64    `json:"expiry_height"`
 	ExpiryFinal  *bool      `json:"expiry_final"`
 	Secret       string     `json:"secret"`
+}
+
+// RefundOpen reports whether the node takes a refund of the lock now: it is a hash lock, still
+// open, whose expiry is final (ExpiryFinal true). A relay that does not say counts as not final.
+func (l IDLock) RefundOpen() bool {
+	return l.Kind == LockKindHTLC && l.State == "open" && l.ExpiryFinal != nil && *l.ExpiryFinal
+}
+
+// CheckRefund refuses, as BuildRefused, a refund of the lock the node would refuse, before a
+// draft is built and signed. A hash lock that is not final yet is the problem "htlc-not-expired"
+// (the node's htlc_not_expired; the details hold the lock's expiry_height and whether the relay
+// said anything about finality): wait until ExpiryFinal is true, then refund. A lock that is not
+// a hash lock is "escrow-kind-mismatch" and one that is closed is "escrow-entry-not-found", the
+// node's own codes. It returns nil when RefundOpen is true. Only the lock's sender may refund;
+// the node checks that.
+func (l IDLock) CheckRefund() error {
+	if l.Kind != LockKindHTLC {
+		return buildRefusedWith("only a hash lock can be refunded; nothing was built", "escrow-kind-mismatch", map[string]any{"kind": l.Kind})
+	}
+	if l.State != "open" {
+		return buildRefusedWith("the lock is "+l.State+", not open: it can no longer be refunded; nothing was built", "escrow-entry-not-found", map[string]any{"state": l.State})
+	}
+	if l.ExpiryFinal != nil && *l.ExpiryFinal {
+		return nil
+	}
+	fields := map[string]any{"expiry_final": false}
+	message := "a hash lock is refunded only once its expiry is final (the finalized height has reached the expiry height"
+	if l.ExpiryHeight != nil {
+		fields["expiry_height"] = strconv.FormatUint(*l.ExpiryHeight, 10)
+		message += " " + strconv.FormatUint(*l.ExpiryHeight, 10)
+	}
+	if l.ExpiryFinal == nil {
+		fields["expiry_final"] = nil
+		message += "; the relay does not say whether it is"
+	}
+	return buildRefusedWith(message+"): wait until the lock reads expiry_final true; nothing was built", "htlc-not-expired", fields)
 }
 
 // Lock reads one lock by its id (a time-lock entry's escrow id, or the id of the transaction that

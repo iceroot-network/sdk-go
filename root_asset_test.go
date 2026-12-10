@@ -77,25 +77,52 @@ func entries0(d *IDDraft) []string {
 	return d.EscrowIDs[:1]
 }
 
-// An exit's memo must show something: no-break spaces, zero-width characters and bare combining
-// marks are not a destination.
+// An exit's memo must show something: no-break spaces, zero-width characters, the Hangul filler
+// and the braille blank are not a destination, by the node's own tables (the same memos sdk-rust
+// refuses).
 func TestAssetExitMemoNeedsAVisibleCharacter(t *testing.T) {
 	e := newTNEnv(t)
 	ctx := t.Context()
 	alice := e.account("alice")
 	asset := strings.Repeat("a1", 32)
-	for _, memo := range []string{"", " ", " \t\n", "\u00a0\u200b", "\u200b", "\u200d\ufeff", "\u2003\u2060", "\u0301", "\u00a0 \u200c\u00a0"} {
+	for _, memo := range []string{"", " ", " \t\n", "\u00a0\u200b", "\u200b", "\u200d\ufeff", "\u2003\u2060", "\u00a0 \u200c\u00a0",
+		"\u3164", "\u2800", "\u00a0", "\ufeff", "\ufe0f", "\u2800 \u200b\u3164\u3000", "\u115f\u1160\uffa0", "\u00ad\u034f\u061c", "\u180e\u2028\u2029\u0085", "\u1680\u202f\u205f", "\U000e0020\U000e0100", "\U0001d173\U0001bca0", "\x00\x1f\x7f"} {
 		_, err := e.chain.DraftAssetExit(ctx, alice.Address, 5, asset, "3", e.withMemo(memo))
 		var refused *Error
 		if err == nil || !asError(err, &refused) || refused.Code != "BuildRefused" || !strings.Contains(string(refused.Details), "exit-needs-memo") {
 			t.Fatalf("exit with memo %q: %v", memo, err)
 		}
 	}
-	for _, memo := range []string{"0", "x", "ethereum:0xabc", "\u00a0\u200bbob\u200b", "\u2192", "\u00e9"} {
+	for _, memo := range []string{"0", "x", "ethereum:0xabc", "\u00a0\u200bbob\u200b", "\u2192", "\u00e9", "\u200ba\u2800", " 0xabc ", "\u3164x", "\u0301"} {
 		exit, err := e.chain.DraftAssetExit(ctx, alice.Address, 5, asset, "3", e.withMemo(memo))
 		if err != nil {
 			t.Fatalf("exit with memo %q: %v", memo, err)
 		}
 		_ = exit.Release(ctx)
+	}
+}
+
+// The tables of the guard are the node's: every code point the node's field rules refuse in a name,
+// and each of its space separators, shows nothing; the neighbours of each range show something.
+func TestExitMemoBlankTablesAreTheNodes(t *testing.T) {
+	for _, span := range refusedCodePoints {
+		for _, r := range []rune{span[0], span[1], span[0] + (span[1]-span[0])/2} {
+			if hasVisibleCharacter(string(r)) {
+				t.Fatalf("U+%04X shows something", r)
+			}
+		}
+	}
+	for _, r := range spaceSeparators {
+		if hasVisibleCharacter(string(r)) {
+			t.Fatalf("U+%04X shows something", r)
+		}
+	}
+	for _, r := range []rune{'a', '0', '-', '$', '\u00e9', '\u2192', '\u00ae', '\u0301', '\u2070', '\u3042', '\U0001f600'} {
+		if !hasVisibleCharacter(string(r)) {
+			t.Fatalf("U+%04X is a destination", r)
+		}
+	}
+	if len(refusedCodePoints) != 22 || len(spaceSeparators) != 16 {
+		t.Fatalf("the node's tables hold 22 ranges and 16 space separators, got %d and %d", len(refusedCodePoints), len(spaceSeparators))
 	}
 }

@@ -2,6 +2,8 @@ package iceroot
 
 import (
 	"context"
+	"encoding/json"
+	"slices"
 	"strconv"
 	"unicode"
 )
@@ -110,7 +112,7 @@ func (c *IDChain) DraftTimeLockClaim(ctx context.Context, sender string, nonce u
 
 // DraftHTLCLock prepares a hash lock: amount base units of asset for recipient, claimable with
 // the secret whose SHA-256 is hashLock until the block height expiryHeight, refundable to the
-// sender after it. The id of the lock is the draft's ID (also in EscrowIDs). Call CheckHTLCExpiry
+// sender once that expiry is final (the finalized height has reached it; see DraftHTLCRefund). The id of the lock is the draft's ID (also in EscrowIDs). Call CheckHTLCExpiry
 // first.
 func (c *IDChain) DraftHTLCLock(ctx context.Context, sender string, nonce uint64, asset, recipient, amount, hashLock string, expiryHeight uint32, o IDDraftOptions) (*IDDraft, error) {
 	return c.draft(ctx, "idDraftHtlcLock", sender, nonce, o, map[string]any{
@@ -124,7 +126,13 @@ func (c *IDChain) DraftHTLCClaim(ctx context.Context, sender string, nonce uint6
 	return c.draft(ctx, "idDraftHtlcClaim", sender, nonce, o, map[string]any{"asset": asset, "lockId": lockID, "secret": secret})
 }
 
-// DraftHTLCRefund prepares the sender's refund of the lock lockID of asset after its expiry.
+// DraftHTLCRefund prepares the sender's refund of the lock lockID of asset. The node takes a refund
+// only once the lock's expiry is final: the finalized height (not the tip) has reached the
+// expiry height, which is minutes after the tip passes it. Until the relay's lock read says
+// IDLock.ExpiryFinal is true the node refuses the refund as htlc_not_expired, so read the lock
+// first and call IDLock.CheckRefund (or IDLock.RefundOpen), which refuse an early refund with
+// the problem "htlc-not-expired" before anything is signed. The draft itself cannot know the
+// finalized height and is built whatever the lock says.
 func (c *IDChain) DraftHTLCRefund(ctx context.Context, sender string, nonce uint64, asset, lockID string, o IDDraftOptions) (*IDDraft, error) {
 	return c.draft(ctx, "idDraftHtlcRefund", sender, nonce, o, map[string]any{"asset": asset, "lockId": lockID})
 }
@@ -158,8 +166,9 @@ func (c *IDChain) checkArgs(sender string, o IDDraftOptions) map[string]any {
 // CheckTimeLockMinimum reports whether every entry is at least the network's minimum
 // (timeLocks.minEntryWholeUnits whole units) for an asset of decimals decimals; the node judges
 // this against the asset's record, so read the asset's decimals and call this before building a
-// time-locked transfer. A refusal is BuildRefused with problem "other" and a message naming the
-// minimum. Nothing is checked where the milestone states no minimum.
+// time-locked transfer. A refusal is BuildRefused with the problem "time-lock-entry-below-minimum"
+// (details: amount and minimum, in base units). Nothing is checked where the milestone states no
+// minimum.
 func (c *IDChain) CheckTimeLockMinimum(ctx context.Context, sender string, decimals uint8, entries []IDTimeLockEntry, o IDDraftOptions) error {
 	args := c.checkArgs(sender, o)
 	args["decimals"], args["entries"] = decimals, entries
@@ -167,7 +176,8 @@ func (c *IDChain) CheckTimeLockMinimum(ctx context.Context, sender string, decim
 }
 
 // CheckHTLCExpiry reports whether a hash lock may expire at expiryHeight when the next block is at
-// nextHeight: the node refuses an expiry fewer than htlc.minLockBlocks blocks away. Nothing is
+// nextHeight: the node refuses an expiry fewer than htlc.minLockBlocks blocks away. A refusal is
+// BuildRefused with the problem "htlc-expiry-too-soon" (details: expiry and earliest). Nothing is
 // checked where the milestone states no minimum.
 func (c *IDChain) CheckHTLCExpiry(ctx context.Context, sender string, nextHeight uint64, expiryHeight uint32, o IDDraftOptions) error {
 	args := c.checkArgs(sender, o)
@@ -176,7 +186,8 @@ func (c *IDChain) CheckHTLCExpiry(ctx context.Context, sender string, nextHeight
 }
 
 // CheckOfferExpiry reports whether a swap offer is still open when the next block is at
-// nextHeight: the node takes a swap only below the offer's expiry height.
+// nextHeight: the node takes a swap only below the offer's expiry height. A refusal is
+// BuildRefused with the problem "offer-expired" (details: expiry and height).
 func (c *IDChain) CheckOfferExpiry(ctx context.Context, nextHeight uint64, expiryHeight uint32) error {
 	return c.sdk.call(ctx, "idCheckOfferExpiry", map[string]any{"nextHeight": strconv.FormatUint(nextHeight, 10), "expiryHeight": expiryHeight}, nil)
 }
@@ -197,13 +208,50 @@ func (s *SDK) HTLCHashLock(ctx context.Context, secret string) (string, error) {
 	return out, err
 }
 
-// hasVisibleCharacter reports whether text holds a letter, a number, a punctuation mark or a symbol:
-// something a person reads. White space of any kind (a no-break space too) and the invisible
-// format characters (a zero-width space, a joiner, a byte-order mark) do not count, and neither
-// does a lone combining mark.
+// refusedCodePoints are the code points the node's field rules (heartwood-core,
+// packages/crypto/src/assets/fields.rs, REFUSED_CODE_POINTS) never allow in an asset name, as
+// inclusive ranges: the C0 and C1 controls and DEL, every code point of Unicode 15.1's
+// Default_Ignorable_Code_Point (the Hangul fillers U+115F, U+1160, U+3164 and U+FFA0, the
+// zero-width characters, the joiners, the byte-order mark, the variation selectors, the tag
+// characters), the line and paragraph separators, the interlinear annotation characters and the
+// braille blank U+2800. They show nothing a person could read.
+var refusedCodePoints = [...][2]rune{
+	{0x0000, 0x001F}, {0x007F, 0x009F}, {0x00AD, 0x00AD}, {0x034F, 0x034F}, {0x061C, 0x061C},
+	{0x115F, 0x1160}, {0x17B4, 0x17B5}, {0x180B, 0x180F}, {0x200B, 0x200F}, {0x2028, 0x2029},
+	{0x202A, 0x202E}, {0x2060, 0x206F}, {0x2800, 0x2800}, {0x3164, 0x3164}, {0xFE00, 0xFE0F},
+	{0xFEFF, 0xFEFF}, {0xFFA0, 0xFFA0}, {0xFFF0, 0xFFF8}, {0xFFF9, 0xFFFB}, {0x1BCA0, 0x1BCA3},
+	{0x1D173, 0x1D17A}, {0xE0000, 0xE0FFF},
+}
+
+// spaceSeparators are the node's space separators (Unicode category Zs) other than U+0020
+// (SPACE_SEPARATORS of the same file): no-break and wide spaces that show nothing either.
+var spaceSeparators = [...]rune{
+	0x00A0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009,
+	0x200A, 0x202F, 0x205F, 0x3000,
+}
+
+// hasVisibleCharacter reports whether text holds a character that is not white space and not an
+// invisible code point: something a person reads as a destination. The invisible code points are
+// the node's own tables (refusedCodePoints and spaceSeparators, which hold U+200B, U+2800 and
+// U+3164 among others), so the guard refuses what the node's field rules treat as blank and the
+// same memos as sdk-rust's memo_names_a_destination. The chain itself reads no memo: this is the
+// SDK's rule, not a consensus one.
 func hasVisibleCharacter(text string) bool {
 	for _, r := range text {
-		if unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsPunct(r) || unicode.IsSymbol(r) {
+		if !isBlankCodePoint(r) {
+			return true
+		}
+	}
+	return false
+}
+
+// isBlankCodePoint reports whether r is white space or one of the node's invisible code points.
+func isBlankCodePoint(r rune) bool {
+	if unicode.IsSpace(r) || slices.Contains(spaceSeparators[:], r) {
+		return true
+	}
+	for _, span := range refusedCodePoints {
+		if r >= span[0] && r <= span[1] {
 			return true
 		}
 	}
@@ -213,5 +261,20 @@ func hasVisibleCharacter(text string) bool {
 // buildRefused is the refusal of a builder, in the shape the module reports: BuildRefused with
 // the named problem in the details.
 func buildRefused(message, problem string) error {
-	return &Error{Code: "BuildRefused", Message: message, Details: []byte(`{"problem":"` + problem + `"}`)}
+	return buildRefusedWith(message, problem, nil)
+}
+
+// buildRefusedWith is buildRefused with more fields in the details (the problem comes first and
+// wins over a field of the same name).
+func buildRefusedWith(message, problem string, fields map[string]any) error {
+	details := map[string]any{}
+	for name, value := range fields {
+		details[name] = value
+	}
+	details["problem"] = problem
+	raw, err := json.Marshal(details)
+	if err != nil {
+		raw = []byte(`{"problem":"other"}`)
+	}
+	return &Error{Code: "BuildRefused", Message: message, Details: raw}
 }

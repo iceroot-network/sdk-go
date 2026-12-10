@@ -106,3 +106,46 @@ func TestRelayReadsAndSubmission(t *testing.T) {
 }
 
 func hexOf(b []byte) string { return strings.ToLower(hex.EncodeToString(b)) }
+
+// A hash lock is refunded only once its expiry is final, and an early refund is refused clearly,
+// before anything is built, with the node's own name (htlc_not_expired) in the sdk-rust spelling.
+func TestIDLockRefundWaitsForFinalExpiry(t *testing.T) {
+	yes, no := true, false
+	height := uint64(1200)
+	open := IDLock{Kind: LockKindHTLC, State: "open", ExpiryHeight: &height}
+
+	cases := []struct {
+		name    string
+		lock    IDLock
+		problem string
+	}{
+		{"expiry final", withFinal(open, &yes), ""},
+		{"expiry passed by the tip only", withFinal(open, &no), "htlc-not-expired"},
+		{"the relay does not say", open, "htlc-not-expired"},
+		{"a time lock", IDLock{Kind: LockKindTimeLock, State: "open"}, "escrow-kind-mismatch"},
+		{"already refunded", IDLock{Kind: LockKindHTLC, State: "refunded", ExpiryFinal: &yes}, "escrow-entry-not-found"},
+		{"already claimed", IDLock{Kind: LockKindHTLC, State: "claimed", ExpiryFinal: &yes}, "escrow-entry-not-found"},
+	}
+	for _, c := range cases {
+		err := c.lock.CheckRefund()
+		if c.problem == "" {
+			if err != nil || !c.lock.RefundOpen() {
+				t.Fatalf("%s: %v, RefundOpen %v", c.name, err, c.lock.RefundOpen())
+			}
+			continue
+		}
+		if problemOf(err) != c.problem || c.lock.RefundOpen() {
+			t.Fatalf("%s: %v (problem %q), RefundOpen %v", c.name, err, problemOf(err), c.lock.RefundOpen())
+		}
+	}
+	err := withFinal(open, &no).CheckRefund()
+	var refused *Error
+	if !asError(err, &refused) || !strings.Contains(refused.Message, "1200") || !strings.Contains(refused.Message, "final") || !strings.Contains(string(refused.Details), `"expiry_height":"1200"`) || !strings.Contains(string(refused.Details), `"expiry_final":false`) {
+		t.Fatalf("the refusal does not say what to wait for: %v", err)
+	}
+}
+
+func withFinal(lock IDLock, final *bool) IDLock {
+	lock.ExpiryFinal = final
+	return lock
+}
