@@ -167,6 +167,8 @@ go run ./examples/custodian -network network.json -count 10
 go run ./examples/custodian -network network.json -index 2 -sign "withdrawal approval 7"
 ```
 
+Every address is one derivation from the phrase (about 50 ms on one CPU), so the run's deadline is the caller's: `-timeout` (three minutes by default). The most one run derives is 10,000 addresses, which needs about ten minutes on one CPU; give it `-timeout 15m`, or derive the pool in ranges, each starting at the index the last one ended at (`-first 5000 -count 5000`).
+
 Run the test suite locally:
 
 ```sh
