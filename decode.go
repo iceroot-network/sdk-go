@@ -98,10 +98,20 @@ func ParseNodeTransaction(answer json.RawMessage) (IDNodeTransaction, error) {
 	return direct, nil
 }
 
+// IsBlockLevel reports whether the transaction is the block's own entry (Metadata.Kind "block"): the
+// producer's payout (REWARD operations) and the donations (DONATION operations) credited at the end of a
+// block. The indexer lists it in an account's history next to the account's transactions. It has no sender,
+// no type name, no fee and no transaction bytes, so DecodeNodeTransaction does not read it: read its
+// Operations instead, and its identifier is the block's.
+func (t IDNodeTransaction) IsBlockLevel() bool { return t.Metadata.Kind == "block" }
+
 // DecodeNodeTransaction decodes the transaction bytes a node answer carries (its raw member, asked
 // for with includeRaw): the exact transaction, read with the chain's own decoder, for the history
 // of any kind of transaction.
 func (c *IDChain) DecodeNodeTransaction(ctx context.Context, transaction IDNodeTransaction, configuration json.RawMessage) (IDTransactionSummary, error) {
+	if transaction.IsBlockLevel() {
+		return IDTransactionSummary{}, &Error{Code: "InvalidArgument", Message: "a block's own entry (its reward and donations) is not a transaction: read its operations"}
+	}
 	if transaction.Metadata.Raw == "" {
 		return IDTransactionSummary{}, &Error{Code: "InvalidArgument", Message: "the transaction has no raw bytes: ask the node with includeRaw"}
 	}
