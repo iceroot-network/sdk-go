@@ -166,24 +166,46 @@ func (t *Transport) throttle(ctx context.Context) error {
 // it: it cannot be reached, answers with a redirect or a server error (HTTP 5xx), declares or
 // sends an answer longer than the core's limit, or stays rate limited. The outcome is the last
 // relay's: its error, or its server error's answer.
+//
+// Send does not check which chain a relay serves. A caller that takes the answers of whichever
+// relay answers must hold each relay to its chain: IDRelay and IDChain.WaitFinal do, for every relay
+// they send to.
 func (t *Transport) Send(ctx context.Context, request NodeRequest) (NodeResponse, error) {
+	response, _, err := t.sendFrom(ctx, request, nil)
+	return response, err
+}
+
+// sendFrom is Send that also says which relay (as Relays writes it) the answer is from. When gate
+// is set, it is asked before a relay is used; a relay it refuses is unavailable for the request, as
+// one that cannot be reached, and the next is tried. The outcome is then the last relay's error.
+func (t *Transport) sendFrom(ctx context.Context, request NodeRequest, gate func(context.Context, string) error) (NodeResponse, string, error) {
 	var last error
 	var answer *NodeResponse
+	var answerFrom string
 	for _, relay := range t.relays {
+		if gate != nil {
+			if err := gate(ctx, relay); err != nil {
+				if ctx.Err() != nil {
+					return NodeResponse{}, "", ctx.Err()
+				}
+				last, answer = err, nil
+				continue
+			}
+		}
 		response, err := t.attempt(ctx, relay, request)
 		if err == nil && serverError(response) {
-			last, answer = nil, &response
+			last, answer, answerFrom = nil, &response, relay
 			continue
 		}
 		if code := errorCode(err); err == nil || (code != "NodeUnavailable" && code != "RateLimited") {
-			return response, err
+			return response, relay, err
 		}
 		last, answer = err, nil
 	}
 	if answer != nil {
-		return *answer, nil
+		return *answer, answerFrom, nil
 	}
-	return NodeResponse{}, last
+	return NodeResponse{}, "", last
 }
 
 // serverError reports whether response is a server error (HTTP 5xx), which makes its relay
