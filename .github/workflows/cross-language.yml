@@ -3,14 +3,13 @@ name: Cross-language parity
 # Runs the Go and TypeScript parity check (TestTypeScriptParity) and the native-versus-WebAssembly
 # differential check, with the TypeScript package built from the same sdk-rust, and keeps what was
 # compared: the test counts and the revision of each component. It runs weekly, on a manual request
-# and on every candidate release (a pull request into prod). The default workflow runs the Go side
-# alone, because the comparison needs a built TypeScript checkout.
+# and on pull requests into dev or prod. SDK checks runs the Go side alone.
 on:
   schedule:
     - cron: '17 5 * * 1'
   workflow_dispatch:
   pull_request:
-    branches: [prod]
+    branches: [dev, prod]
 
 permissions:
   contents: read
@@ -28,8 +27,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      # The branch of the sibling repositories: the one this change targets, else dev.
-      SIBLING_REF: ${{ github.base_ref || 'dev' }}
+      # Compare the sibling SDKs at the pull request target or the selected workflow ref.
+      SIBLING_REF: ${{ github.base_ref || github.ref_name }}
       CC_wasm32_wasip1: clang-16
       AR_wasm32_wasip1: llvm-ar-16
       CFLAGS_wasm32_wasip1: -isystem /usr/include/wasm32-wasi
