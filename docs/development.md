@@ -78,9 +78,10 @@ SDK_TYPESCRIPT_DIR=../sdk-typescript scripts/test-cross-language.sh
 ## CI
 
 The workflow `cross-language.yml` runs the differential check and the TypeScript parity check
-together, with sdk-rust and sdk-typescript checked out at the same branch (the pull request's target,
-else `dev`) and the TypeScript test distribution built. It runs every Monday, on request and on each
-pull request into `prod`, and writes the three revisions and the test counts to the run's summary.
+together. It builds the TypeScript test distribution and checks out both sibling SDKs on the
+pull request's target branch or the selected workflow ref. It runs on Mondays, on request,
+and on pull requests into `dev` or `prod`. The run summary records the three revisions and
+the test counts.
 The main workflow does not run the comparison with TypeScript: it needs that built checkout.
 
 CI is configured to test Go 1.26.8 and 1.27.1, check formatting, module checksums and the
