@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"time"
 )
 
@@ -44,6 +45,10 @@ type IDTimeLockWindow struct {
 	// SafeUnlockSlot is EarliestUnlockSlot plus one round: the smallest slot that is still taken if
 	// the clock enters the next round before the transaction reaches the node.
 	SafeUnlockSlot uint64
+	// LastUnlockSlot is the last unlock slot a time-locked entry may name: the last slot a block
+	// header can express, floor((2^32 - 1) / BlockTime), 536,870,911 at 8 seconds a slot
+	// (assets.md, "The last slot"). The builder refuses a later slot as invalid_unlock_slot.
+	LastUnlockSlot uint64
 }
 
 // NewTimeLockWindow computes the window from the network's epoch (epochUnix, seconds), the slot
@@ -70,6 +75,7 @@ func NewTimeLockWindow(epochUnix int64, blockTime, roundSlots uint32, tipMs, now
 	lastOfRound := (wall/n+1)*n - 1
 	w.EarliestUnlockSlot = max(lastOfRound, w.TipSlot+1) + 1
 	w.SafeUnlockSlot = w.EarliestUnlockSlot + n
+	w.LastUnlockSlot = uint64(math.MaxUint32) / uint64(blockTime)
 	return w, nil
 }
 
@@ -121,6 +127,11 @@ func (w IDTimeLockWindow) SlotTime(slot uint64) time.Time {
 // first slot that starts at or after at, but never earlier than SafeUnlockSlot when safe is true
 // (EarliestUnlockSlot otherwise). A wallet that offers "unlock in 1 minute" gets the node's
 // earliest slot when a minute is too soon, and says so by comparing the slot's time with at.
+//
+// The result can be above LastUnlockSlot (an instant more than about 136 years after the epoch at 8
+// seconds a slot), and then above the largest uint32. Such a slot cannot be named: pass the entry
+// to Check before converting the result to IDTimeLockEntry.UnlockSlot, and never convert a result
+// above LastUnlockSlot, since uint32 wraps it to a near slot that the node would take.
 func (w IDTimeLockWindow) UnlockSlotAt(at time.Time, safe bool) uint64 {
 	slot := w.SlotAt(at)
 	if w.SlotTime(slot).Before(at) {
@@ -136,8 +147,16 @@ func (w IDTimeLockWindow) UnlockSlotAt(at time.Time, safe bool) uint64 {
 // Check refuses, as BuildRefused with the problem "unlock-not-in-future" (the node's
 // unlock_not_in_future), the entries whose unlock slot the node would not take now. The refusal
 // names the earliest slot and its time.
+//
+// It also refuses, as BuildRefused with the problem "invalid-unlock-slot", an entry whose unlock
+// slot is after LastUnlockSlot, which the builder refuses too.
 func (w IDTimeLockWindow) Check(entries []IDTimeLockEntry) error {
 	for i, entry := range entries {
+		if w.LastUnlockSlot != 0 && uint64(entry.UnlockSlot) > w.LastUnlockSlot {
+			return buildRefused(fmt.Sprintf(
+				"entry %d unlocks at slot %d, after the last slot a block can have: the last unlock slot is %d (%s); nothing was built",
+				i, entry.UnlockSlot, w.LastUnlockSlot, w.SlotTime(w.LastUnlockSlot).Format(time.RFC3339)), "invalid-unlock-slot")
+		}
 		if uint64(entry.UnlockSlot) < w.EarliestUnlockSlot {
 			return buildRefused(fmt.Sprintf(
 				"entry %d unlocks at slot %d, but the node takes a time lock only after the end of the current round: the earliest slot is %d (%s); nothing was built",

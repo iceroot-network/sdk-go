@@ -2,6 +2,7 @@ package iceroot
 
 import (
 	"encoding/json"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -142,4 +143,29 @@ func TestRelayTimeLockWindow(t *testing.T) {
 	}
 	draft := e.mustDraft(e.chain.DraftTimeLockTransfer(ctx, alice.Address, 5, strings.Repeat("a1", 32), entries, e.opts()))
 	_ = draft.Release(ctx)
+}
+
+// The window knows the last unlock slot a header can express, and Check refuses a slot after it,
+// as the builder does, instead of letting a caller's uint32 conversion wrap it to a near slot.
+func TestTimeLockWindowLastSlot(t *testing.T) {
+	const epoch = 1797012000
+	tip := time.Unix(epoch+60*8, 0).UnixMilli()
+	w, err := NewTimeLockWindow(epoch, 8, 53, tip, tip)
+	if err != nil || w.LastUnlockSlot != 536870911 {
+		t.Fatalf("%+v %v", w, err)
+	}
+	if err = w.Check([]IDTimeLockEntry{{UnlockSlot: 536870911}}); err != nil {
+		t.Fatalf("the last slot itself: %v", err)
+	}
+	var refused *Error
+	err = w.Check([]IDTimeLockEntry{{UnlockSlot: 536870912}})
+	if !asError(err, &refused) || refused.Code != "BuildRefused" || !strings.Contains(string(refused.Details), "invalid-unlock-slot") {
+		t.Fatalf("a slot after the last: %v", err)
+	}
+	// An instant past the last slot gives a slot that UnlockSlotAt reports as is (above uint32 here):
+	// the caller can see it is above LastUnlockSlot before converting it.
+	far := time.Unix(epoch, 0).AddDate(1100, 0, 0)
+	if slot := w.UnlockSlotAt(far, true); slot <= w.LastUnlockSlot || slot <= math.MaxUint32 {
+		t.Fatalf("far slot %d", slot)
+	}
 }
