@@ -34,8 +34,8 @@ type HTTPDoer interface {
 // answer that came from another URL than the one asked is refused as a redirect. Headers are
 // sent with every request, except Accept-Encoding, which is always identity so that answers are
 // read as sent. MinInterval spaces the requests of one Transport: zero keeps the default of 610
-// milliseconds, which matches a node's allowance of 100 requests per minute, and a negative value
-// sends requests without pacing, for a node that allows more.
+// milliseconds, about 100 requests per minute (a node allows each client address 300 per minute
+// unless its operator changed that), and a negative value sends requests without pacing.
 type TransportOptions struct {
 	HTTP        HTTPDoer
 	Headers     http.Header
@@ -65,7 +65,7 @@ type transportLimits struct {
 	MaxRetryAfterMs  uint64 `json:"maxRetryAfterMs"`
 }
 
-// defaultInterval is the pacing that matches a node's allowance of 100 requests per minute.
+// defaultInterval is the default pacing, about 100 requests per minute. A node's own default is 300.
 const defaultInterval = 610 * time.Millisecond
 
 // Transport sends requests to the relays of a profile and keeps the bounds of the core's node API

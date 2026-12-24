@@ -87,6 +87,10 @@ backoff does not end the wait either: once no relay answers, it pauses for as lo
 asked, a minute at most, and sends the same request again. The flag is the relay's word, not a
 proof.
 
+With 53 validators and blocks of 8 seconds, a block is final 71 to about 108 blocks after it, 9.5 to
+14.4 minutes, and later when validators miss their slots. Give the context of the wait a deadline
+beyond that.
+
 The Go package types no more of the finality routes than this wait needs. The figures of
 `/finality/status`, `/finality/stall`, `/finality/validator`, `/finality/election` and
 `/finality/configuration` are read from the route's own JSON: send the specification's request
