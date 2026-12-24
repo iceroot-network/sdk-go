@@ -28,3 +28,4 @@
 - Block and transaction reads support negotiated history v1. Sealing is not active on any network.
 - `IDNodeTransaction.Metadata.Size` is an optional `*int`. Check for nil when the original signed length is unknown. The length of a decoded signed transaction remains available as `IDTransactionSummary.Length`.
 - `NodeActivity` reads sealed transaction bodies and operations. `DecodeNodeTransaction` and `VerifyNodeTransaction` return `SealedTransaction` when the witness is no longer stored.
+- Transaction views refuse a fee, a burn, exit, hash lock or swap amount, and the credit of a claimed or refunded lock that is not a decimal number of at most 128 bits (`BadResponse`). Transfers, time locks and asset distributions were held to this already.
