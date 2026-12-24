@@ -37,7 +37,8 @@ through `Transport.Send`) follow the stricter rule below.
 `/network/configuration`, once: a relay that serves another chain, even one of the same network name,
 is skipped and its answers are never used. When no other relay
 answers, the error is the last relay's, and a server error is returned as the answer, for the
-caller to read:
+caller to read. A read's error is `RateLimited` when any of the relays stayed rate limited, because
+that relay can answer after a pause:
 
 - Answers are read as the relay sends them and never decompressed: every request names
   `Accept-Encoding: identity`, which also stops Go's transport, or an application's, from
