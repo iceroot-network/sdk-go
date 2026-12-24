@@ -582,5 +582,9 @@ func (c *IDChain) NodeActivity(ctx context.Context, transaction IDNodeTransactio
 	if err != nil {
 		return IDActivity{}, err
 	}
+	// The amounts of claimed and refunded locks are the node's word only.
+	if !transaction.amountsReadable() {
+		return IDActivity{}, &Error{Code: "BadResponse", Message: "the node's transaction view could not be read"}
+	}
 	return activity.WithNodeOperations(transaction.Operations), nil
 }
