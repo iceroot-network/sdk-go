@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -102,6 +103,44 @@ func TestRequestsNameTheIdentityEncoding(t *testing.T) {
 	})
 	if seen != 1 {
 		t.Fatalf("%d encodings were asked for", seen)
+	}
+}
+
+func TestACallersHeaderKeepsToTheRulesInAnySpelling(t *testing.T) {
+	s := testSDK(t)
+	body := "{}"
+	post := NodeRequest{Method: "POST", Target: "/ping", Body: &body, Headers: [][2]string{{"Content-Type", "application/json"}, {"Accept", "application/json"}}}
+	for _, test := range []struct {
+		name   string
+		given  http.Header
+		header string
+		want   []string
+	}{
+		{"canonical encoding", http.Header{"Accept-Encoding": {"gzip"}}, "Accept-Encoding", []string{"identity"}},
+		{"lower-case encoding", http.Header{"accept-encoding": {"gzip"}}, "Accept-Encoding", []string{"identity"}},
+		{"upper-case encodings", http.Header{"ACCEPT-ENCODING": {"br", "gzip"}}, "Accept-Encoding", []string{"identity"}},
+		{"lower-case type", http.Header{"content-type": {"text/plain"}}, "Content-Type", []string{"application/json"}},
+		{"lower-case accept", http.Header{"accept": {"text/html"}}, "Accept", []string{"application/json"}},
+		{"a header of the caller's own", http.Header{"x-token": {"a", "b"}}, "X-Token", []string{"a", "b"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			given := test.given.Clone()
+			var got []string
+			relay := newTestRelay(t, func(_ http.ResponseWriter, r *http.Request) bool {
+				got = r.Header.Values(test.header)
+				return false
+			})
+			transport := transportOf(t, s, TransportOptions{Headers: test.given}, relay.URL+"/api")
+			if _, err := transport.Send(context.Background(), post); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, test.want) {
+				t.Errorf("%s = %q, want %q", test.header, got, test.want)
+			}
+			if !reflect.DeepEqual(test.given, given) {
+				t.Errorf("the caller's headers were changed to %v", test.given)
+			}
+		})
 	}
 }
 
