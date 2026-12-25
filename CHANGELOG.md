@@ -3,6 +3,7 @@
 ## Unreleased
 
 - `IDRelay.Submit`, `IDRelay.Read`/`IDRelay.Raw` with `"submit"`, and `Transport.Send` for `/transaction/submit` also move to the next relay when the current relay fails before a connection is obtained (including untrusted TLS certificates, non-TLS responses on HTTPS, unfinished TLS handshakes, and client dial timeouts on dropped packets) or answers `node_syncing` (code `4000`, HTTP `503`) or `not_supported` (code `5003`, HTTP `501`), returning the last relay's answer when no relay takes the transactions. Requests repeated internally by `net/http` after a written attempt (such as with `Idempotency-Key`) no longer fail over to another relay.
+- A `Transport` request that is canceled while it waits for its turn never delays the next one. When two or more were waiting, their turns were kept, so a program with more calls than turns could end without any answer.
 - `IDChain.WaitFinal` asks again when a web server in front of the relay answers HTTP 502, 503 or 504 with a page of its own.
 - `IDChain.WaitFinal` waits out a rate limit that outlasts the transport's backoff or names more than a minute, for a minute at most, and asks again. It ended with `RateLimited`.
 - `Transport.Send` also applies the single-relay rule to `/transaction/submit` requests, moving to the next relay only when no connection could be established or the relay stays rate limited.
