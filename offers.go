@@ -49,7 +49,7 @@ type IDOfferSummary struct {
 	Want         IDOfferSide `json:"want"`
 	ExpiryHeight uint32      `json:"expiryHeight"`
 	MakerNonce   uint64      `json:"makerNonce,string"`
-	Signers      []uint8     `json:"signers"`
+	Signers      IDMembers   `json:"signers"`
 	CarriedKey   bool        `json:"carriedKey"`
 }
 

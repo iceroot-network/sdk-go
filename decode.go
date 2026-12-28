@@ -8,6 +8,22 @@ import (
 	"strings"
 )
 
+// IDMembers are the numbers of the members that signed. In JSON they are a list of numbers, as in
+// the other SDKs: encoding/json writes a plain []uint8 as Base64 text.
+type IDMembers []uint8
+
+// MarshalJSON writes the list of numbers, and null for nil.
+func (m IDMembers) MarshalJSON() ([]byte, error) {
+	if m == nil {
+		return []byte("null"), nil
+	}
+	numbers := make([]int, len(m))
+	for i, member := range m {
+		numbers[i] = int(member)
+	}
+	return json.Marshal(numbers)
+}
+
 // IDTransactionSummary is a signed transaction read back from its bytes with the chain's own
 // decoder: what a history reader shows for any of the chain's operations. Amounts and fees are
 // decimal strings in base units, addresses are Bech32m text. The fields of Operation depend on
@@ -21,7 +37,7 @@ type IDTransactionSummary struct {
 	Memo           string          `json:"memo"`
 	Length         int             `json:"length"`
 	SignatureCount int             `json:"signatureCount"`
-	Members        []uint8         `json:"members"`
+	Members        IDMembers       `json:"members"`
 	CarriedKey     bool            `json:"carriedKey"`
 	Operation      json.RawMessage `json:"operation"`
 }
