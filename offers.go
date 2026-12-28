@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"slices"
 )
 
 // IDOfferSide is one side of a swap offer: an asset (64 lowercase hexadecimal digits; the id of ROOT
@@ -157,6 +159,11 @@ func (c *IDChain) ReadOfferBytes(ctx context.Context, body []byte) (*IDSignedOff
 // with second the second key of a maker that has one. With neither it verifies against the key the
 // offer carries. A carried key whose address is not the maker is refused with BuildRefused
 // (problem "offer-maker"); a bad signature is InvalidSignature.
+//
+// These two keys stand for member 0, or for members 0 and 1. When other members signed
+// (Summary.Signers), as for a multisig maker or when second is missing, the signatures cannot be
+// checked here. That is InvalidSignature too, with a message that says so and the members in
+// details.signers. The node checks every offer when the swap is submitted.
 func (o *IDSignedOffer) Verify(ctx context.Context, account, second *IDAccount) error {
 	args := map[string]any{"signedOffer": o.handle}
 	for name, key := range map[string]*IDAccount{"key": account, "secondKey": second} {
@@ -167,6 +174,19 @@ func (o *IDSignedOffer) Verify(ctx context.Context, account, second *IDAccount) 
 			return &Error{Code: "KeyReleased", Message: "the key must belong to this runtime"}
 		}
 		args[name] = key.handle
+	}
+	covered := []uint8{0}
+	if second != nil {
+		covered = []uint8{0, 1}
+	}
+	if !slices.Equal(o.Summary.Signers, covered) {
+		signers := make([]int, len(o.Summary.Signers))
+		for i, member := range o.Summary.Signers {
+			signers[i] = int(member)
+		}
+		details, _ := json.Marshal(map[string][]int{"signers": signers})
+		message := fmt.Sprintf("the signatures were not checked: members %v signed the offer, and these keys only cover members %v", signers, covered)
+		return &Error{Code: "InvalidSignature", Message: message, Details: details}
 	}
 	return o.sdk.call(ctx, "idOfferVerify", args, nil)
 }
