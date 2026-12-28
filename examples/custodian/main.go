@@ -29,6 +29,11 @@ func run(args []string, env func(string) string, out io.Writer) error {
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
+	// The flag package stops at the first word that belongs to no flag and leaves the rest unread: a
+	// message without its quotes would be signed as its first word, with the flags after it ignored.
+	if flags.NArg() > 0 {
+		return fmt.Errorf("%q belongs to no flag: put a message of several words in quotes", flags.Arg(0))
+	}
 	if *network == "" {
 		return fmt.Errorf("give the network description with -network")
 	}
