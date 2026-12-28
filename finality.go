@@ -136,7 +136,7 @@ func (c *IDChain) WaitFinal(ctx context.Context, t *Transport, transaction strin
 	checked := map[string]bool{}
 	var step finalityStep
 	for {
-		var last error
+		var last, limitedErr error
 		var answer *NodeResponse
 		configured := false
 		for _, url := range relays {
@@ -147,6 +147,9 @@ func (c *IDChain) WaitFinal(ctx context.Context, t *Transport, transaction strin
 				}
 				switch errorCode(err) {
 				case "NodeUnavailable", "RateLimited":
+					if errorCode(err) == "RateLimited" {
+						limitedErr = err
+					}
 					last, answer = err, nil
 					continue
 				default:
@@ -160,6 +163,7 @@ func (c *IDChain) WaitFinal(ctx context.Context, t *Transport, transaction strin
 			}
 			step = finalityStep{}
 			if err := s.call(ctx, "idFinalityWaitConfigure", answerArgs(started.Handle, got), &step); err != nil {
+				err = wrongNetwork(err)
 				if errorCode(err) == "WrongChain" {
 					last, answer = err, nil
 					continue
@@ -172,6 +176,14 @@ func (c *IDChain) WaitFinal(ctx context.Context, t *Transport, transaction strin
 		if configured {
 			break
 		}
+		if limitedErr != nil {
+			// A rate limited relay can answer after the pause it asked for: a later relay's
+			// failure does not hide that, so the wait pauses and asks the relays again.
+			if err := limited(limitedErr); err != nil {
+				return FinalityResult{}, err
+			}
+			continue
+		}
 		if answer != nil {
 			// No relay served the chain and the last answer was a server error: the module
 			// names that failure, as it would have for the first relay alone.
@@ -181,9 +193,7 @@ func (c *IDChain) WaitFinal(ctx context.Context, t *Transport, transaction strin
 			}
 			break
 		}
-		if err := limited(last); err != nil {
-			return FinalityResult{}, err
-		}
+		return FinalityResult{}, last
 	}
 	gate := func(ctx context.Context, url string) error {
 		if checked[url] {
@@ -198,6 +208,8 @@ func (c *IDChain) WaitFinal(ctx context.Context, t *Transport, transaction strin
 		return nil
 	}
 	var history waitHistory
+	var response NodeResponse
+	var err error
 	for {
 		switch step.Next {
 		case "final":

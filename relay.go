@@ -65,8 +65,12 @@ func (c *IDChain) ConnectRelay(ctx context.Context, t *Transport) (*IDRelay, err
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		switch errorCode(err) {
-		case "WrongChain", "NodeUnavailable", "RateLimited":
+		switch {
+		case errorCode(err) == "WrongChain" || errorCode(err) == "NodeUnavailable" || errorCode(err) == "RateLimited":
+			last = err
+		case nodeServerError(err):
+			// A relay that answers with a server error is skipped like an unavailable one, but
+			// what the node said is kept: it is the error when no relay serves the chain.
 			last = err
 		default:
 			return nil, err
@@ -91,9 +95,6 @@ func (c *IDChain) checkRelay(ctx context.Context, t *Transport, url string) (uin
 		_ = c.sdk.call(context.Background(), "idRelayRelease", map[string]any{"relay": started.Handle}, nil)
 	}
 	response, err := t.attempt(ctx, url, started.Request)
-	if err == nil && serverError(response) {
-		err = &Error{Code: "NodeUnavailable", Message: url + " answered the configuration with a server error"}
-	}
 	if err == nil {
 		args := answerArgs(0, response)
 		delete(args, "wait")
@@ -102,9 +103,41 @@ func (c *IDChain) checkRelay(ctx context.Context, t *Transport, url string) (uin
 	}
 	if err != nil {
 		release()
-		return 0, nil, err
+		if serverError(response) && errorCode(err) != "Node" {
+			// A server error the module cannot read as the node's own answer (a page of a web
+			// server in front of the relay) makes the relay unavailable for the check.
+			err = &Error{Code: "NodeUnavailable", Message: url + " answered the configuration with a server error"}
+		}
+		return 0, nil, wrongNetwork(err)
 	}
 	return started.Handle, json.RawMessage(response.Body), nil
+}
+
+// nodeErrorCodeNetworkMismatch is the node's refusal of a request for another network name,
+// answered before the configuration is shown.
+const nodeErrorCodeNetworkMismatch = 1001
+
+// wrongNetwork reads a node's network_mismatch refusal (HTTP 400, code 1001) as WrongChain: the
+// relay serves another network, so it is skipped like a relay of another chain.
+func wrongNetwork(err error) error {
+	var sdkErr *Error
+	if errors.As(err, &sdkErr) {
+		if details, ok := sdkErr.NodeDetails(); ok && details.Status == http.StatusBadRequest && details.Code == nodeErrorCodeNetworkMismatch {
+			return &Error{Code: "WrongChain", Message: sdkErr.Message, Details: sdkErr.Details}
+		}
+	}
+	return err
+}
+
+// nodeServerError reports whether err is the node's own server error answer, with its details.
+func nodeServerError(err error) bool {
+	var sdkErr *Error
+	if errors.As(err, &sdkErr) {
+		if details, ok := sdkErr.NodeDetails(); ok {
+			return details.Status >= 500
+		}
+	}
+	return false
 }
 
 func relayReleased() error {

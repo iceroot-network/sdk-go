@@ -3,6 +3,7 @@ package iceroot
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -397,5 +398,88 @@ func TestWaitFinalSkipsAFirstRelayOfAnotherChain(t *testing.T) {
 	}
 	if wrong.count("/block/transaction") != 0 || wrong2.count("/block/transaction") != 0 {
 		t.Fatal("a relay of another chain was asked for the transaction")
+	}
+}
+
+// A relay that refuses the configuration with network_mismatch serves another network and is
+// skipped; a relay that answers node_syncing is skipped too, and its details are the error when
+// no relay serves the chain.
+func TestConnectRelaySkipsNetworkMismatchAndKeepsNodeSyncingDetails(t *testing.T) {
+	s := testSDK(t)
+	ctx := t.Context()
+	fees := tnFile(t, "network-fees.testnet.answer.json")
+	good := testnetConfiguration(t, tnGenesis)
+	statusRelay := func(status int, body string) *httptest.Server {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if strings.HasSuffix(r.URL.Path, "/network/configuration") {
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(body))
+				return
+			}
+			_, _ = w.Write(fees)
+		}))
+		t.Cleanup(server.Close)
+		return server
+	}
+	mismatch := statusRelay(http.StatusBadRequest, `{"code":1001,"message":"network_mismatch","retriable":false}`)
+	syncing := statusRelay(http.StatusServiceUnavailable, `{"code":4000,"message":"node_syncing","retriable":true}`)
+	right := newIdentityRelay(t, map[string][]byte{"/network/configuration": good, "/network/fees": fees})
+	chainOf := func(urls ...string) (*IDChain, *Transport) {
+		t.Helper()
+		profile := NewIDDevnet(IDDevnetOptions{Relays: urls, ChainID: "17668", GenesisHash: tnGenesis})
+		chain, err := s.LoadIDChain(ctx, profile, testnetNetwork(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = chain.Release(context.Background()) })
+		return chain, transportOf(t, s, TransportOptions{MinInterval: -1}, urls...)
+	}
+	for _, first := range []string{mismatch.URL + "/api", syncing.URL + "/api"} {
+		chain, transport := chainOf(first, right.URL+"/api")
+		relay, err := chain.ConnectRelay(ctx, transport)
+		if err != nil {
+			t.Fatalf("connect past %s: %v", first, err)
+		}
+		_ = relay.Release(context.Background())
+	}
+	chain, transport := chainOf(syncing.URL + "/api")
+	_, err := chain.ConnectRelay(ctx, transport)
+	var sdkErr *Error
+	if !errors.As(err, &sdkErr) || sdkErr.Code != "Node" {
+		t.Fatalf("a syncing relay alone: got %v, want Node with its details", err)
+	}
+	if details, ok := sdkErr.NodeDetails(); !ok || details.Status != http.StatusServiceUnavailable || details.Code != 4000 {
+		t.Fatalf("node_syncing details: ok=%v %+v", ok, details)
+	}
+	chain, transport = chainOf(mismatch.URL + "/api")
+	if _, err := chain.ConnectRelay(ctx, transport); errorCode(err) != "WrongChain" {
+		t.Fatalf("a network_mismatch relay alone: got %v, want WrongChain", err)
+	}
+}
+
+func TestWaitFinalSkipsANetworkMismatchRelay(t *testing.T) {
+	s := testSDK(t)
+	ctx := t.Context()
+	good := finFixture(t, "network-configuration.answer.json")
+	view := finFixture(t, "block-transaction.enforced.answer.json")
+	mismatch := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"code":1001,"message":"network_mismatch","retriable":false}`))
+	}))
+	t.Cleanup(mismatch.Close)
+	right := newIdentityRelay(t, map[string][]byte{"/network/configuration": good, "/block/transaction": view})
+	profile := NewIDDevnet(IDDevnetOptions{Relays: []string{mismatch.URL + "/api", right.URL + "/api"}, ChainID: "27668", GenesisHash: finGenesis})
+	chain, err := s.LoadIDChain(ctx, profile, idNetwork(t, "iceroot-devnet", finGenesis))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = chain.Release(context.Background()) })
+	transport := transportOf(t, s, TransportOptions{MinInterval: -1}, mismatch.URL+"/api", right.URL+"/api")
+	var sleeps finSleeps
+	result, err := chain.WaitFinal(ctx, transport, finGenTx, FinalityWaitOptions{Block: &finGenesisBlock, Sleep: sleeps.sleep})
+	if err != nil || !result.Final || result.Block != finGenesisBlock {
+		t.Fatalf("a wait past a network_mismatch relay: %+v %v", result, err)
 	}
 }
