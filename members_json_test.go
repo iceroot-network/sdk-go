@@ -24,3 +24,19 @@ func TestSummariesWriteMembersAsNumbers(t *testing.T) {
 		}
 	}
 }
+
+// A history row without lines has an empty list as JSON, which a page can go through like any other.
+func TestActivityWithoutLinesIsAnEmptyList(t *testing.T) {
+	for _, kind := range []string{"validator-resign", "htlc-refund", "of-a-later-release"} {
+		row, err := IDTransactionSummary{Kind: kind, Operation: json.RawMessage(`{}`)}.Activity()
+		if err != nil {
+			t.Fatal(kind, err)
+		}
+		for name, row := range map[string]IDActivity{"Activity": row, "WithNodeOperations": row.WithNodeOperations(nil)} {
+			text, err := json.Marshal(row)
+			if err != nil || len(row.Lines) == 0 && !strings.Contains(string(text), `"lines":[]`) {
+				t.Errorf("%s of %s: %s %v", name, kind, text, err)
+			}
+		}
+	}
+}

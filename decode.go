@@ -232,6 +232,8 @@ func (s IDTransactionSummary) ActivityFor(viewer string) (IDActivity, error) {
 
 // describe renders the operation shared by signed transactions and node views.
 func (activity IDActivity) describe(operation json.RawMessage, viewer string) (IDActivity, error) {
+	// A row without lines has an empty list, which is [] and not null as JSON.
+	activity.Lines = []IDActivityLine{}
 	add := func(line IDActivityLine) { activity.Lines = append(activity.Lines, line) }
 	read := func(target any) error {
 		if err := json.Unmarshal(operation, target); err != nil {
@@ -548,7 +550,7 @@ func (a IDActivity) WithNodeOperations(operations []IDNodeOperation) IDActivity 
 		return a
 	}
 	out := a
-	out.Lines = append([]IDActivityLine(nil), a.Lines...)
+	out.Lines = append([]IDActivityLine{}, a.Lines...)
 	for _, operation := range operations {
 		if operation.Type != wanted || operation.Amount == nil {
 			continue
