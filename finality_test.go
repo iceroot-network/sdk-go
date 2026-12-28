@@ -354,6 +354,40 @@ func TestWaitFinalAsksAgainAfterAPageOfAWebServerInFrontOfTheRelay(t *testing.T)
 	}
 }
 
+func TestWaitFinalAsksAgainWhenTheConfigurationIsRefusedForTheMoment(t *testing.T) {
+	s := testSDK(t)
+	busy := finRoute{file: "error-node-syncing.answer.json", status: http.StatusServiceUnavailable}
+	for name, first := range map[string][]finRoute{
+		"busy once":       {busy},
+		"busy twice":      {busy, busy},
+		"web server page": {{file: "<html><body>Bad Gateway</body></html>", status: http.StatusBadGateway}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			relay := newFinRelay(t, map[string][]finRoute{
+				"/api/network/configuration": append(slices.Clone(first), finRoute{file: "network-configuration.answer.json"}),
+				"/api/block/transaction":     {{file: "block-transaction.pending-final.answer.json"}},
+				"/api/network/status":        {{file: "network-status.enforced-two.answer.json"}},
+			})
+			chain, transport := finChain(t, s, relay)
+			var sleeps finSleeps
+			result, err := chain.WaitFinal(context.Background(), transport, finTx, FinalityWaitOptions{Block: &finTipBlock, Sleep: sleeps.sleep})
+			if err != nil || !result.Final {
+				t.Fatalf("final %v, error %v, asked %v", result.Final, err, relay.asked())
+			}
+			if want := slices.Repeat([]time.Duration{2 * time.Second}, len(first)); !slices.Equal(sleeps.asked, want) {
+				t.Fatalf("slept %v, want %v", sleeps.asked, want)
+			}
+		})
+	}
+	// What asking again does not mend ends the wait at once.
+	relay := newFinRelay(t, map[string][]finRoute{"/api/network/configuration": {{file: "error-not-supported.answer.json", status: http.StatusNotImplemented}}})
+	chain, transport := finChain(t, s, relay)
+	var sleeps finSleeps
+	if _, err := chain.WaitFinal(context.Background(), transport, finTx, FinalityWaitOptions{Sleep: sleeps.sleep}); errorCode(err) != "Node" || len(sleeps.asked) != 0 || len(relay.asked()) != 1 {
+		t.Fatalf("not supported: error %v, slept %v, asked %v", err, sleeps.asked, relay.asked())
+	}
+}
+
 func TestWaitFinalRefusesARelayOfAnotherChainBeforeAnythingOfItIsUsed(t *testing.T) {
 	s := testSDK(t)
 	relay := newFinRelay(t, map[string][]finRoute{
