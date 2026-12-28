@@ -234,11 +234,24 @@ func (c *IDChain) ParseSignIn(ctx context.Context, message string, expected Sign
 	return out, err
 }
 
+// requireGenesis refuses what depends on the genesis hash when the chain has none, with the code
+// and the problem that signing on such a chain gives.
+func (c *IDChain) requireGenesis() error {
+	if c.GenesisHash == "" {
+		return &Error{Code: "ChainMismatch", Message: "the network is not the profile's: the network has no genesis hash yet", Details: json.RawMessage(`{"problem":"no-genesis"}`)}
+	}
+	return nil
+}
+
 // VerifySignIn is what a website's server runs on a signed message: the checks of ParseSignIn,
 // then the signature (hex) by the key the message names. The caller compares the returned
 // nonce with the one it issued. As in ParseSignIn, an empty field of expected is InvalidArgument.
+// A chain without a genesis hash is ChainMismatch, as in SignSignIn.
 func (c *IDChain) VerifySignIn(ctx context.Context, message string, expected SignInExpected, now time.Time, signature string) (json.RawMessage, error) {
 	if err := requireExpected(expected); err != nil {
+		return nil, err
+	}
+	if err := c.requireGenesis(); err != nil {
 		return nil, err
 	}
 	var out json.RawMessage
@@ -248,7 +261,12 @@ func (c *IDChain) VerifySignIn(ctx context.Context, message string, expected Sig
 
 // VerifyMessage reports whether signature is the message signature of message by its public key
 // on this chain. A key or signature of the wrong form, and another chain's signature, are false.
+// On a chain without a genesis hash no signature can be checked: that is ChainMismatch, as in
+// SignMessage.
 func (c *IDChain) VerifyMessage(ctx context.Context, message []byte, signature MessageSignature) (bool, error) {
+	if err := c.requireGenesis(); err != nil {
+		return false, err
+	}
 	var out bool
 	err := c.sdk.call(ctx, "idVerifyMessage", map[string]any{"chain": c.handle, "message": hex.EncodeToString(message), "publicKey": signature.PublicKey, "signature": signature.Signature}, &out)
 	return out, err
