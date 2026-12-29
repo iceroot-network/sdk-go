@@ -14,7 +14,9 @@ type IDRecipient struct {
 	Amount  string `json:"amount"`
 }
 
-// IDVoteEntry gives a validator a share of the sender's vote in basis points.
+// IDVoteEntry gives a validator a share of the sender's vote in basis points. Validator is
+// the validator's registered name (1 to 20 lowercase ASCII letters), not its bech32 address;
+// passing an address is refused with a BuildRefused error whose problem is "name".
 type IDVoteEntry struct {
 	Validator   string `json:"validator"`
 	BasisPoints uint16 `json:"basisPoints"`
