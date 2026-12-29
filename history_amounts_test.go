@@ -242,4 +242,43 @@ func TestHistoryRejectsMalformedViewFields(t *testing.T) {
 			t.Fatalf("malformed history: %v", err)
 		}
 	}
+	// A sealed body that omits a field its kind needs is refused, not shown
+	// with the zero value the missing field would decode to: a vote entry
+	// without basis_points is not a vote of 0 bp. Amounts, the key target
+	// and role, and the resignation kind are covered by #53 and #62.
+	zero := strings.Repeat("00", 32)
+	for _, tc := range []struct{ typeName, body string }{
+		{"VOTE", `{"votes":[{"validator":"alice"}]}`},
+		{"VOTE", `{"votes":[{"basis_points":500}]}`},
+		{"VOTE", `{"votes":[{"validator":"alice","basis_points":10001}]}`},
+		{"SHARE_DECLARE", `{}`},
+		{"MULTISIG_REGISTER", `{"threshold":2,"members":[42,"` + zero + `"]}`},
+		{"MULTISIG_REGISTER", `{"members":[{"key_id":"` + zero + `"},{"key_id":"` + zero + `"}]}`},
+		{"SWAP", `{}`},
+		{"HTLC_LOCK", `{"asset_id":"` + zero + `"}`},
+		{"TIME_LOCK_CLAIM", `{"asset_id":"` + zero + `"}`},
+		{"NAME_REGISTER", `{}`},
+		{"ASSET_CREATE", `{"supply":"10","distribution":[]}`},
+	} {
+		tx := row
+		tx.Metadata.TypeName = tc.typeName
+		tx.Metadata.Body = json.RawMessage(tc.body)
+		if act, err := chain.NodeActivity(t.Context(), tx, nil, ""); errorCode(err) != "BadResponse" {
+			t.Fatalf("%s body %s: got %+v, %v; want BadResponse", tc.typeName, tc.body, act, err)
+		}
+	}
+	// The same kinds with their fields present still read as before.
+	for _, tc := range []struct{ typeName, body, label string }{
+		{"VOTE", `{"votes":[{"validator":"alice","basis_points":500}]}`, "vote"},
+		{"SHARE_DECLARE", `{"share_basis_points":250,"interval_days":7,"payout":"tice1payout"}`, "declare reward share"},
+		{"MULTISIG_REGISTER", `{"threshold":2,"members":[{"key_id":"` + zero + `"},{"key_id":"` + zero + `"}]}`, "multisig 2 of 2"},
+		{"SWAP", `{"offer_id":"` + zero + `","maker":"tice1maker","give_asset":"` + zero + `","give_amount":"5","want_asset":"` + zero + `","want_amount":"7","expiry_height":100}`, "swap"},
+	} {
+		tx := row
+		tx.Metadata.TypeName = tc.typeName
+		tx.Metadata.Body = json.RawMessage(tc.body)
+		if act, err := chain.NodeActivity(t.Context(), tx, nil, ""); err != nil || act.Label != tc.label {
+			t.Fatalf("%s body %s: got %+v, %v; want label %q", tc.typeName, tc.body, act, err)
+		}
+	}
 }
