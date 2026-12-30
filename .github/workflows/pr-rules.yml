@@ -19,7 +19,7 @@ concurrency:
 jobs:
   pr-rules:
     # Pull requests that were already open when this check was turned on are left out.
-    if: github.event.pull_request.number > @@SINCE@@
+    if: github.event.pull_request.number > 77
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
