@@ -105,9 +105,22 @@ func (t IDNodeTransaction) viewActivity(viewer string) (IDActivity, error) {
 	// Key operations stay full, including on search pages that omit raw bytes.
 	case "second-key-register", "key-rotate", "validator-update":
 		body["keyId"], body["newKeyId"] = body["key_id"], body["key_id"]
-		body["slot"] = "consensus"
-		if body["role"] == json.Number("3") {
-			body["slot"] = "node"
+		if a.Kind == "key-rotate" && body["target"] != "account" && body["target"] != "second" {
+			return IDActivity{}, bad
+		}
+		if a.Kind == "validator-update" {
+			switch body["role"] {
+			case json.Number("2"):
+				body["slot"] = "consensus"
+			case json.Number("3"):
+				body["slot"] = "node"
+			default:
+				return IDActivity{}, bad
+			}
+		}
+	case "validator-resign":
+		if body["kind"] != "temporary" && body["kind"] != "permanent" && body["kind"] != "revoke" {
+			return IDActivity{}, bad
 		}
 	case "validator-register":
 		keys, _ := body["keys"].([]any)

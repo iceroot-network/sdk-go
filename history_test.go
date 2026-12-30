@@ -3,6 +3,7 @@ package iceroot
 import (
 	"encoding/hex"
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -94,6 +95,39 @@ func TestSealedHistoryNeverDecodesOrVerifiesSignedBytes(t *testing.T) {
 		}
 		if err := chain.VerifyNodeTransaction(ctx, sealed, nil); errorCode(err) != "SealedTransaction" {
 			t.Fatalf("verify: %v", err)
+		}
+	}
+}
+
+// A body that names a key target, a key role or a resignation the node does not have is refused, not shown as a real one.
+func TestSealedHistoryRefusesUnknownTargetsRolesAndResignations(t *testing.T) {
+	chain := idChain(t, testSDK(t), "iceroot-devnet", idGenesis)
+	id := strings.Repeat("ed", 32)
+	for _, c := range []struct{ typeName, body, label string }{
+		{"KEY_ROTATE", `{"target":"account","scheme":2,"key_id":"ID"}`, "rotate account key"},
+		{"KEY_ROTATE", `{"target":"second","scheme":2,"key_id":"ID"}`, "rotate second key"},
+		{"KEY_ROTATE", `{"target":"third","scheme":2,"key_id":"ID"}`, ""},
+		{"KEY_ROTATE", `{"target":2,"scheme":2,"key_id":"ID"}`, ""},
+		{"KEY_ROTATE", `{"target":null,"scheme":2,"key_id":"ID"}`, ""},
+		{"KEY_ROTATE", `{"scheme":2,"key_id":"ID"}`, ""},
+		{"VALIDATOR_UPDATE", `{"role":2,"scheme":2,"key_id":"ID"}`, "update validator consensus key"},
+		{"VALIDATOR_UPDATE", `{"role":3,"scheme":2,"key_id":"ID"}`, "update validator node key"},
+		{"VALIDATOR_UPDATE", `{"role":99,"scheme":2,"key_id":"ID"}`, ""},
+		{"VALIDATOR_UPDATE", `{"role":"3","scheme":2,"key_id":"ID"}`, ""},
+		{"VALIDATOR_UPDATE", `{"role":null,"scheme":2,"key_id":"ID"}`, ""},
+		{"VALIDATOR_UPDATE", `{"scheme":2,"key_id":"ID"}`, ""},
+		{"SECOND_KEY_REGISTER", `{"scheme":2,"key_id":"ID"}`, "register second key"},
+		{"VALIDATOR_RESIGN", `{"kind":"temporary"}`, "validator resignation (temporary)"},
+		{"VALIDATOR_RESIGN", `{"kind":"permanent"}`, "validator resignation (permanent)"},
+		{"VALIDATOR_RESIGN", `{"kind":"revoke"}`, "validator resignation (revoke)"},
+		{"VALIDATOR_RESIGN", `{"kind":"other"}`, ""},
+		{"VALIDATOR_RESIGN", `{}`, ""},
+	} {
+		row := historyTransaction(t, "sealed")
+		row.Metadata.TypeName, row.Metadata.Body = c.typeName, json.RawMessage(strings.ReplaceAll(c.body, "ID", id))
+		got, err := chain.NodeActivity(t.Context(), row, nil, "")
+		if c.label == "" && errorCode(err) != "BadResponse" || c.label != "" && (err != nil || got.Label != c.label) {
+			t.Errorf("%s %s: %q, %v", c.typeName, c.body, got.Label, err)
 		}
 	}
 }
