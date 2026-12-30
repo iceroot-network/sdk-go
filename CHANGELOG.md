@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `Transport` applies its rules to `TransportOptions.Headers` in any spelling of the name. A map literal with the key `accept-encoding` was sent beside the transport's own `Accept-Encoding: identity`, and a server that compressed for it made every answer unreadable.
 - `IDRelay.Submit`, `IDRelay.Read`/`IDRelay.Raw` with `"submit"`, and `Transport.Send` for `/transaction/submit` also move to the next relay when the current relay fails before a connection is obtained (including untrusted TLS certificates, non-TLS responses on HTTPS, unfinished TLS handshakes, and client dial timeouts on dropped packets) or answers `node_syncing` (code `4000`, HTTP `503`) or `not_supported` (code `5003`, HTTP `501`), returning the last relay's answer when no relay takes the transactions. Requests repeated internally by `net/http` after a written attempt (such as with `Idempotency-Key`) no longer fail over to another relay.
 - `IDChain.WaitFinal` asks again when a web server in front of the relay answers HTTP 502, 503 or 504 with a page of its own.
 - `IDChain.WaitFinal` waits out a rate limit that outlasts the transport's backoff or names more than a minute, for a minute at most, and asks again. It ended with `RateLimited`.

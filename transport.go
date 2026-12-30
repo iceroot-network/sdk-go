@@ -100,7 +100,14 @@ func (s *SDK) NewTransport(ctx context.Context, p Profile, o TransportOptions) (
 		own.CheckRedirect = noRedirect
 		o.HTTP = &own
 	}
-	o.Headers = o.Headers.Clone()
+	// A key that is not in the canonical form would be sent beside the transport's own header.
+	headers := make(http.Header, len(o.Headers))
+	for name, values := range o.Headers {
+		for _, value := range values {
+			headers.Add(name, value)
+		}
+	}
+	o.Headers = headers
 	t := &Transport{sdk: s, options: o, pause: wait, spacing: defaultInterval}
 	switch {
 	case o.MinInterval > 0:
