@@ -14,7 +14,7 @@ env:
 
 concurrency:
   group: pr-rules-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   pr-rules:
@@ -26,17 +26,19 @@ jobs:
       - name: Check title, base branch and issue
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_BODY: ${{ github.event.pull_request.body }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
           python3 -I - <<'PY'
-          import os, re, sys
+          import json, os, re, sys
 
           env = os.environ
           title = env["PR_TITLE"]
-          body = re.sub(r"<!--.*?-->", "", env.get("PR_BODY", ""), flags=re.S)
+          # From the event file: a long text does not fit into an environment variable.
+          with open(env["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
+              text = json.load(event)["pull_request"]["body"] or ""
+          body = re.sub(r"<!--.*?-->", "", text, flags=re.S)
           errors = []
 
           # The programs bot opens its own record pull request from this branch.
