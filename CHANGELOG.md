@@ -27,4 +27,5 @@
 - `LoadIDChain` answers `InvalidNetwork` when the description is not one JSON object with unique fields.
 - Block and transaction reads support negotiated history v1. Sealing is not active on any network.
 - `IDNodeTransaction.Metadata.Size` is an optional `*int`. Check for nil when the original signed length is unknown. The length of a decoded signed transaction remains available as `IDTransactionSummary.Length`.
+- `IDTransactionSummary.ActivityFor` and `IDChain.NodeActivity` take the viewer's address in upper case too. The maker of a swap was shown the taker's side of it.
 - `NodeActivity` reads sealed transaction bodies and operations. `DecodeNodeTransaction` and `VerifyNodeTransaction` return `SealedTransaction` when the witness is no longer stored.

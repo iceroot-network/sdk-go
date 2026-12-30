@@ -158,6 +158,14 @@ func TestSwapRowReadsFromBothSides(t *testing.T) {
 		!hasLine(row, "gave", taker.Address, asset, "500") || !hasLine(row, "got", taker.Address, tnRoot, "9000") {
 		t.Fatalf("the maker's row: %+v %v", row, err)
 	}
+	// An address in upper case, as a QR code holds it, is the same account.
+	for _, viewer := range []string{maker.Address, taker.Address} {
+		lower, lowerErr := read.ActivityFor(viewer)
+		upper, upperErr := read.ActivityFor(strings.ToUpper(viewer))
+		if lowerErr != nil || upperErr != nil || !reflect.DeepEqual(lower, upper) {
+			t.Errorf("the row of %s in upper case: %+v %v, want %+v %v", viewer, upper, upperErr, lower, lowerErr)
+		}
+	}
 	if plain, _ := read.Activity(); !hasLine(plain, "received", maker.Address, asset, "500") {
 		t.Fatalf("Activity is the sender's row: %+v", plain)
 	}
