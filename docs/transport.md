@@ -201,6 +201,8 @@ even with `includeRaw`. Its `Size` is nil if the original length is unknown.
 `Unsigned`, `WitnessDigest` and an optional `CarriedKey` describe the history
 record. Never submit or verify `Unsigned` as a signed transaction.
 
+`DecodeNodeTransaction`, `NodeActivity` and `VerifyNodeTransaction` return `BadResponse` when the ID of the signed bytes differs from the node's transaction hash.
+
 `DecodeNodeTransaction` and `VerifyNodeTransaction` return `SealedTransaction`
 for a sealed row. `NodeActivity` can still display its body, including the
 amounts credited by lock operations. For block-level rewards and

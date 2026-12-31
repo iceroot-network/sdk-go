@@ -23,6 +23,7 @@
 - Paged `IDRelay` reads (`IDPage` or `page` maps, including `IDRelay.AccountLocks`) let the core supply its defaults when `offset` (`0`) or `limit` (`100`) is omitted, while refusing an explicit zero `limit`.
 - A memo or an asset name that is not UTF-8 is refused with `InvalidArgument` (`details.field`) before anything is encoded. Go's JSON encoder replaced such bytes, so the text that was signed differed from the text that was passed.
 - A read on a released `IDRelay` returns an error. It panicked. Releasing a relay twice does nothing the second time.
+- `DecodeNodeTransaction`, `NodeActivity` and `VerifyNodeTransaction` return `BadResponse` when the ID of the signed bytes differs from the node's transaction hash.
 - `IDRelay.DraftOptions` and `IDRelay.TimeLockWindow` read the relay's configuration on each call, so they follow a milestone that begins after the connection. This is one more request for each call.
 - `LoadIDChain` answers `InvalidNetwork` when the description is not one JSON object with unique fields.
 - Block and transaction reads support negotiated history v1. Sealing is not active on any network.
