@@ -37,7 +37,7 @@ func finFixture(t testing.TB, name string) []byte {
 	return data
 }
 
-// finRoute is one answer of a route: a fixture (or, when it begins with "<", the page itself), a status
+// finRoute is one answer of a route: a fixture (or, when it begins with "<" or "{", the body itself), a status
 // and, after a rate limit, the Retry-After.
 type finRoute struct {
 	file       string
@@ -78,7 +78,7 @@ func newFinRelay(t *testing.T, routes map[string][]finRoute) *finRelay {
 			status = http.StatusOK
 		}
 		w.WriteHeader(status)
-		if strings.HasPrefix(next.file, "<") { // a page of a web server in front of the relay, not a file
+		if strings.HasPrefix(next.file, "<") || strings.HasPrefix(next.file, "{") { // the body, not a file
 			_, _ = w.Write([]byte(next.file))
 			return
 		}
@@ -351,6 +351,75 @@ func TestWaitFinalAsksAgainAfterAPageOfAWebServerInFrontOfTheRelay(t *testing.T)
 		if code := errorCode(err); code != test.code || !slices.Equal(sleeps.asked, test.sleeps) {
 			t.Fatalf("HTTP %d: error %v, slept %v", test.status, err, sleeps.asked)
 		}
+	}
+}
+
+func TestWaitFinalAsksAgainWhenTheFirstReadGetsATemporaryAnswer(t *testing.T) {
+	s := testSDK(t)
+	const page = "<html><body>Bad Gateway</body></html>"
+	good := finRoute{file: "network-configuration.answer.json"}
+	for _, test := range []struct {
+		name  string
+		first finRoute
+		code  string // empty when the wait goes on
+	}{
+		{"502 page", finRoute{file: page, status: http.StatusBadGateway}, ""},
+		{"503 page", finRoute{file: page, status: http.StatusServiceUnavailable}, ""},
+		{"504 page", finRoute{file: page, status: http.StatusGatewayTimeout}, ""},
+		{"node_syncing", finRoute{file: "error-node-syncing.answer.json", status: http.StatusServiceUnavailable}, ""},
+		{"unavailable", finRoute{file: `{"code":6001,"message":"unavailable","retriable":true}`, status: http.StatusServiceUnavailable}, ""},
+		// The node has no error of this name: it is a stage of /network/status. This is a code the
+		// table does not list, which the node marks retriable.
+		{"upgrade_required", finRoute{file: `{"code":4999,"message":"upgrade_required","retriable":true}`, status: http.StatusServiceUnavailable}, ""},
+		{"unlisted, not retriable", finRoute{file: `{"code":4999,"message":"upgrade_required","retriable":false}`, status: http.StatusServiceUnavailable}, "Node"},
+		{"not_supported", finRoute{file: "error-not-supported.answer.json", status: http.StatusNotImplemented}, "Node"},
+		{"500 page", finRoute{file: page, status: http.StatusInternalServerError}, "BadResponse"},
+		{"code of another status", finRoute{file: "error-not-supported.answer.json", status: http.StatusServiceUnavailable}, "BadResponse"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			relay := newFinRelay(t, map[string][]finRoute{
+				"/api/network/configuration": {test.first, test.first, good},
+				"/api/block/transaction":     {{file: "block-transaction.enforced.answer.json"}},
+			})
+			chain, transport := finChain(t, s, relay)
+			var sleeps finSleeps
+			result, err := chain.WaitFinal(context.Background(), transport, finGenTx, FinalityWaitOptions{Block: &finGenesisBlock, Sleep: sleeps.sleep})
+			if test.code != "" {
+				if errorCode(err) != test.code || len(sleeps.asked) != 0 || len(relay.asked()) != 1 {
+					t.Fatalf("error %v, slept %v, asked %v", err, sleeps.asked, relay.asked())
+				}
+				return
+			}
+			if err != nil || !result.Final || result.Block != finGenesisBlock {
+				t.Fatalf("result %+v, error %v", result, err)
+			}
+			if !slices.Equal(sleeps.asked, []time.Duration{2 * time.Second, 2 * time.Second}) {
+				t.Fatalf("slept %v", sleeps.asked)
+			}
+			if asked := relay.asked(); !slices.Equal(asked, []string{"/network/configuration", "/network/configuration", "/network/configuration", "/block/transaction"}) {
+				t.Fatalf("asked %v", asked)
+			}
+		})
+	}
+}
+
+func TestWaitFinalEndsWithTheContextWhileTheFirstReadIsAskedAgain(t *testing.T) {
+	s := testSDK(t)
+	relay := newFinRelay(t, map[string][]finRoute{
+		"/api/network/configuration": {{file: "error-node-syncing.answer.json", status: http.StatusServiceUnavailable}},
+	})
+	chain, transport := finChain(t, s, relay)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sleep := func(ctx context.Context, _ time.Duration) error {
+		cancel()
+		return ctx.Err()
+	}
+	if _, err := chain.WaitFinal(ctx, transport, finTx, FinalityWaitOptions{Sleep: sleep}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("error %v", err)
+	}
+	if asked := relay.asked(); len(asked) != 1 {
+		t.Fatalf("asked %v", asked)
 	}
 }
 

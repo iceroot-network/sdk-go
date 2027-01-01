@@ -127,9 +127,21 @@ func (c *IDChain) WaitFinal(ctx context.Context, t *Transport, transaction strin
 
 	// The relay's configuration is read first and held to the chain. Every other relay a later
 	// request fails over to is held to the chain before its answer is used.
+	var step finalityStep
 	response, from, err := t.sendFrom(ctx, started.Request, nil)
-	for err != nil {
-		if err = limited(err); err != nil {
+	for {
+		if err == nil {
+			err = s.call(ctx, "idFinalityWaitConfigure", answerArgs(started.Handle, response), &step)
+		}
+		if err == nil {
+			break
+		}
+		if temporary(err) {
+			err = rest(interval)
+		} else {
+			err = limited(err)
+		}
+		if err != nil {
 			return FinalityResult{}, err
 		}
 		response, from, err = t.sendFrom(ctx, started.Request, nil)
@@ -148,10 +160,6 @@ func (c *IDChain) WaitFinal(ctx context.Context, t *Transport, transaction strin
 		return nil
 	}
 	var history waitHistory
-	var step finalityStep
-	if err = s.call(ctx, "idFinalityWaitConfigure", answerArgs(started.Handle, response), &step); err != nil {
-		return FinalityResult{}, err
-	}
 	for {
 		switch step.Next {
 		case "final":
@@ -211,6 +219,27 @@ func rateLimit(err error) (uint64, bool) {
 	}
 	_ = json.Unmarshal(limit.Details, &details)
 	return details.RetryAfterSeconds, true
+}
+
+// temporary reports whether err, from the answer to the first read, is one that repeating the request
+// may mend. It is the module's own rule for every later answer: an error the node marks retriable, or
+// HTTP 502, 503 or 504 with a page of a web server in front of the relay.
+func temporary(err error) bool {
+	var failed *Error
+	if !errors.As(err, &failed) {
+		return false
+	}
+	if node, ok := failed.NodeDetails(); ok {
+		return node.Retriable
+	}
+	var details struct {
+		Status int    `json:"status"`
+		Detail string `json:"detail"`
+	}
+	if failed.Code != "BadResponse" || json.Unmarshal(failed.Details, &details) != nil {
+		return false
+	}
+	return details.Status >= 502 && details.Status <= 504 && details.Detail == "the answer is not a node error"
 }
 
 // A wait can look up only one block and transaction pair. If that block
