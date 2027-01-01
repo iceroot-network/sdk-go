@@ -147,14 +147,26 @@ func (t IDNodeTransaction) signedBytes() ([]byte, error) {
 	return raw, nil
 }
 
-// DecodeNodeTransaction decodes signed bytes requested with includeRaw.
+// DecodeNodeTransaction decodes signed bytes requested with includeRaw and checks their ID.
 // For a sealed row it returns SealedTransaction. Use NodeActivity to read the row.
 func (c *IDChain) DecodeNodeTransaction(ctx context.Context, transaction IDNodeTransaction, configuration json.RawMessage) (IDTransactionSummary, error) {
+	summary, _, err := c.decodeNodeTransaction(ctx, transaction, configuration)
+	return summary, err
+}
+
+func (c *IDChain) decodeNodeTransaction(ctx context.Context, transaction IDNodeTransaction, configuration json.RawMessage) (IDTransactionSummary, []byte, error) {
 	raw, err := transaction.signedBytes()
 	if err != nil {
-		return IDTransactionSummary{}, err
+		return IDTransactionSummary{}, nil, err
 	}
-	return c.DecodeTransaction(ctx, raw, configuration)
+	summary, err := c.DecodeTransaction(ctx, raw, configuration)
+	if err != nil {
+		return IDTransactionSummary{}, nil, err
+	}
+	if summary.ID != transaction.TransactionIdentifier.Hash {
+		return IDTransactionSummary{}, nil, &Error{Code: "BadResponse", Message: "the transaction hash does not match the signed bytes"}
+	}
+	return summary, raw, nil
 }
 
 // IDActivityLine is one fact of a transaction: who or what it concerns and how much of which asset.

@@ -3,6 +3,7 @@
 ## Unreleased
 
 - `IDChain.WaitFinal` asks again when a relay that is busy or syncing, or a web server's 502, 503 or 504 page in front of it, answers its first request. The wait ended with `Node` or `BadResponse`.
+- The embedded module is built from sdk-rust `e713f70c`. It compares the members of a witness with the signers that were given, holds every configuration to the address prefix and the token of its network, and no longer repeats the text of an answer in an error.
 - `IDRelay.Submit`, `IDRelay.Read`/`IDRelay.Raw` with `"submit"`, and `Transport.Send` for `/transaction/submit` also move to the next relay when the current relay fails before a connection is obtained (including untrusted TLS certificates, non-TLS responses on HTTPS, unfinished TLS handshakes, and client dial timeouts on dropped packets) or answers `node_syncing` (code `4000`, HTTP `503`) or `not_supported` (code `5003`, HTTP `501`), returning the last relay's answer when no relay takes the transactions. Requests repeated internally by `net/http` after a written attempt (such as with `Idempotency-Key`) no longer fail over to another relay.
 - `IDChain.WaitFinal` asks again when a web server in front of the relay answers HTTP 502, 503 or 504 with a page of its own.
 - `IDChain.WaitFinal` waits out a rate limit that outlasts the transport's backoff or names more than a minute, for a minute at most, and asks again. It ended with `RateLimited`.
@@ -24,6 +25,7 @@
 - Paged `IDRelay` reads (`IDPage` or `page` maps, including `IDRelay.AccountLocks`) let the core supply its defaults when `offset` (`0`) or `limit` (`100`) is omitted, while refusing an explicit zero `limit`.
 - A memo or an asset name that is not UTF-8 is refused with `InvalidArgument` (`details.field`) before anything is encoded. Go's JSON encoder replaced such bytes, so the text that was signed differed from the text that was passed.
 - A read on a released `IDRelay` returns an error. It panicked. Releasing a relay twice does nothing the second time.
+- `DecodeNodeTransaction`, `NodeActivity` and `VerifyNodeTransaction` return `BadResponse` when the ID of the signed bytes differs from the node's transaction hash.
 - `IDRelay.DraftOptions` and `IDRelay.TimeLockWindow` read the relay's configuration on each call, so they follow a milestone that begins after the connection. This is one more request for each call.
 - `LoadIDChain` answers `InvalidNetwork` when the description is not one JSON object with unique fields.
 - Block and transaction reads support negotiated history v1. Sealing is not active on any network.
