@@ -108,10 +108,16 @@ func ParseNodeTransaction(answer json.RawMessage) (IDNodeTransaction, error) {
 		return IDNodeTransaction{}, &Error{Code: "BadResponse", Message: "the transaction could not be read"}
 	}
 	if wrapped.Transaction != nil {
+		if wrapped.Transaction.TransactionIdentifier.Hash == "" {
+			return IDNodeTransaction{}, &Error{Code: "BadResponse", Message: "the transaction could not be read"}
+		}
 		return *wrapped.Transaction, nil
 	}
 	var direct IDNodeTransaction
 	if err := json.Unmarshal(answer, &direct); err != nil {
+		return IDNodeTransaction{}, &Error{Code: "BadResponse", Message: "the transaction could not be read"}
+	}
+	if direct.TransactionIdentifier.Hash == "" {
 		return IDNodeTransaction{}, &Error{Code: "BadResponse", Message: "the transaction could not be read"}
 	}
 	return direct, nil
