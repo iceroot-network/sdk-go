@@ -159,7 +159,9 @@ func (s *SDK) call(ctx context.Context, op string, args map[string]any, out any)
 	args["op"] = op
 	data, err := encodeRequest(args)
 	if err != nil {
-		return err
+		// Only what the caller passed can fail here: a json.RawMessage that is not one JSON document,
+		// such as a saved answer that was cut short, or a number that JSON does not have.
+		return &Error{Code: "InvalidArgument", Message: "an argument cannot be written as JSON: " + err.Error()}
 	}
 	defer clear(data)
 	if len(data) > maxJSON {

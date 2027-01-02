@@ -23,6 +23,7 @@
 - `SDK.Vote` compares validator addresses case-insensitively (`ValidatorCannotVote` and `duplicate-address`), rejects rank `0` and duplicate ranks (`InvalidSnapshot`, `field: "rank"`), and `no-penalty-record` reasons state that no penalty record was provided in the snapshot rather than claiming the network keeps none.
 - Paged `IDRelay` reads (`IDPage` or `page` maps, including `IDRelay.AccountLocks`) let the core supply its defaults when `offset` (`0`) or `limit` (`100`) is omitted, while refusing an explicit zero `limit`.
 - A memo or an asset name that is not UTF-8 is refused with `InvalidArgument` (`details.field`) before anything is encoded. Go's JSON encoder replaced such bytes, so the text that was signed differed from the text that was passed.
+- JSON text of the caller that is not one JSON document (`IDDraftOptions.Configuration` and `NetworkFees`, the `details` of `PlanSigners`, the `configuration` of `DecodeTransaction` and `SwapOffer`) is refused with `InvalidArgument`. It gave a bare error of Go's JSON package.
 - A read on a released `IDRelay` returns an error. It panicked. Releasing a relay twice does nothing the second time.
 - `DecodeNodeTransaction`, `NodeActivity` and `VerifyNodeTransaction` return `BadResponse` when the ID of the signed bytes differs from the node's transaction hash.
 - `IDRelay.DraftOptions` and `IDRelay.TimeLockWindow` read the relay's configuration on each call, so they follow a milestone that begins after the connection. This is one more request for each call.
