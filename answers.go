@@ -72,13 +72,14 @@ type IDNetworkStatusMetadata struct {
 	FinalizedHeight *uint64 `json:"finalized_height,omitempty"`
 }
 
-// IDNetworkStatus is a /network/status answer.
+// IDNetworkStatus is a /network/status answer. Peers is nil when the node does not disclose its peers,
+// and empty when it does and has none.
 type IDNetworkStatus struct {
 	CurrentBlockIdentifier BlockIdentifier         `json:"current_block_identifier"`
 	CurrentBlockTimestamp  uint64                  `json:"current_block_timestamp"`
 	GenesisBlockIdentifier BlockIdentifier         `json:"genesis_block_identifier"`
 	SyncStatus             IDSyncStatus            `json:"sync_status"`
-	Peers                  []IDPeer                `json:"peers,omitempty"`
+	Peers                  []IDPeer                `json:"peers,omitzero"`
 	Metadata               IDNetworkStatusMetadata `json:"metadata"`
 }
 
