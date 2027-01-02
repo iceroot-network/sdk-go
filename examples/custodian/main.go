@@ -58,7 +58,7 @@ func run(args []string, env func(string) string, out io.Writer) error {
 	// An error that comes with the end of the run's time says so, and how to go on.
 	late := func(err error) error {
 		if ctx.Err() != nil {
-			return fmt.Errorf("the run did not finish within %s (-timeout): derive a large pool in ranges with -first and -count, or give a longer -timeout: %w", *timeout, err)
+			return fmt.Errorf("the run did not finish within %s (-timeout): give a longer -timeout, or derive a large pool in ranges with -first and -count: %w", *timeout, err)
 		}
 		return err
 	}
@@ -91,12 +91,12 @@ func run(args []string, env func(string) string, out io.Writer) error {
 	// a file or standard input and passes those.
 	signer, err := offline.IDAccountFromPhraseBytes(ctx, chain, []byte(phrase), sdk.AccountOptions{Index: uint32(*index)})
 	if err != nil {
-		return err
+		return late(err)
 	}
 	defer signer.Release(context.Background())
 	signature, err := signer.SignMessage(ctx, chain, []byte(*message))
 	if err != nil {
-		return err
+		return late(err)
 	}
 	if err = encode(map[string]any{"address": signer.Address, "signature": signature}); err != nil {
 		return err
@@ -105,17 +105,17 @@ func run(args []string, env func(string) string, out io.Writer) error {
 	// The verifying runtime holds no key and no phrase.
 	online, err := sdk.New(ctx)
 	if err != nil {
-		return err
+		return late(err)
 	}
 	defer online.Close(context.Background())
 	verifying, err := online.LoadIDChain(ctx, p, description)
 	if err != nil {
-		return err
+		return late(err)
 	}
 	defer verifying.Release(context.Background())
 	ok, err := verifying.VerifyMessage(ctx, []byte(*message), signature)
 	if err != nil {
-		return err
+		return late(err)
 	}
 	if err = encode(map[string]any{"verified": ok}); err != nil {
 		return err
