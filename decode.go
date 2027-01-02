@@ -8,6 +8,22 @@ import (
 	"strings"
 )
 
+// IDMembers are the numbers of the members that signed. In JSON they are a list of numbers, as in
+// the other SDKs: encoding/json writes a plain []uint8 as Base64 text.
+type IDMembers []uint8
+
+// MarshalJSON writes the list of numbers, and null for nil.
+func (m IDMembers) MarshalJSON() ([]byte, error) {
+	if m == nil {
+		return []byte("null"), nil
+	}
+	numbers := make([]int, len(m))
+	for i, member := range m {
+		numbers[i] = int(member)
+	}
+	return json.Marshal(numbers)
+}
+
 // IDTransactionSummary is a signed transaction read back from its bytes with the chain's own
 // decoder: what a history reader shows for any of the chain's operations. Amounts and fees are
 // decimal strings in base units, addresses are Bech32m text. The fields of Operation depend on
@@ -21,7 +37,7 @@ type IDTransactionSummary struct {
 	Memo           string          `json:"memo"`
 	Length         int             `json:"length"`
 	SignatureCount int             `json:"signatureCount"`
-	Members        []uint8         `json:"members"`
+	Members        IDMembers       `json:"members"`
 	CarriedKey     bool            `json:"carriedKey"`
 	Operation      json.RawMessage `json:"operation"`
 }
@@ -228,6 +244,8 @@ func (s IDTransactionSummary) ActivityFor(viewer string) (IDActivity, error) {
 
 // describe renders the operation shared by signed transactions and node views.
 func (activity IDActivity) describe(operation json.RawMessage, viewer string) (IDActivity, error) {
+	// A row without lines has an empty list, which is [] and not null as JSON.
+	activity.Lines = []IDActivityLine{}
 	add := func(line IDActivityLine) { activity.Lines = append(activity.Lines, line) }
 	read := func(target any) error {
 		if err := json.Unmarshal(operation, target); err != nil {
@@ -544,7 +562,7 @@ func (a IDActivity) WithNodeOperations(operations []IDNodeOperation) IDActivity 
 		return a
 	}
 	out := a
-	out.Lines = append([]IDActivityLine(nil), a.Lines...)
+	out.Lines = append([]IDActivityLine{}, a.Lines...)
 	for _, operation := range operations {
 		if operation.Type != wanted || operation.Amount == nil {
 			continue
