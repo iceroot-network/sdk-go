@@ -17,6 +17,9 @@ func nodeOp(kind, address, value, asset, lockID string) IDNodeOperation {
 		Currency IDCurrency `json:"currency"`
 	}{Value: value}
 	op.Amount.Currency.Symbol = "GLD"
+	if asset == "" { // ROOT, as the node names it
+		asset = tnRoot
+	}
 	op.Amount.Currency.Metadata.AssetID = asset
 	return op
 }
