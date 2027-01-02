@@ -8,7 +8,7 @@ Derive keys, build and sign wallet transactions, sign messages and v2 sign-in pa
 
 [Website](https://iceroot.com) · [Docs](https://docs.iceroot.com) · [Explorer](https://scan.iceroot.com) · [Downloads](https://iceroot.com/downloads) · [Whitepaper](https://docs.iceroot.com/reference/whitepaper/) · [Telegram](https://t.me/monolabs_org) · [Support](https://iceroot.com/support)
 
-**Guides:** [SDK docs](https://docs.iceroot.com/developers/sdk/) · [Transport & finality](docs/transport.md) · [Memory & secret handling](docs/memory.md) · [Development](docs/development.md) · [Measurements](docs/measurements.md)
+**Guides:** [SDK docs](https://docs.iceroot.com/developers/sdk/) · [Send a transfer](docs/send-a-transfer.md) · [Transport & finality](docs/transport.md) · [Memory & secret handling](docs/memory.md) · [Development](docs/development.md) · [Measurements](docs/measurements.md)
 
 > **Status:** Active pre-1.0 Go SDK (install from `prod` or pin a commit). Speaks the IceRoot chain's native formats: ML-DSA-65 keys derived from a recovery phrase or 32-byte seed, Bech32m addresses (`tice` on test networks, `ice` on mainnet), v2 sign-in messages, wallet transactions, relay transport, and finality polling.
 >
