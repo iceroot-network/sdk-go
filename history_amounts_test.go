@@ -83,7 +83,7 @@ func TestHistoryRowsOfLockClaimsHaveAmounts(t *testing.T) {
 		t.Fatalf("the receiver was changed: %+v / %+v", plain, again)
 	}
 
-	// HTLC_LOCK, HTLC_CLAIM and HTLC_REFUND, with the credit of a ROOT lock too (no asset id on the currency).
+	// HTLC_LOCK, HTLC_CLAIM and HTLC_REFUND, with the credit of a ROOT lock too.
 	secret, _ := e.s.NewHTLCSecret(ctx)
 	hashLock, _ := e.s.HTLCHashLock(ctx, secret)
 	htlc := e.mustDraft(e.chain.DraftHTLCLock(ctx, alice.Address, 6, asset, bob.Address, "2000000", hashLock, 1000, e.opts()))
