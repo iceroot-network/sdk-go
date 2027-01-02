@@ -519,7 +519,7 @@ func (activity IDActivity) describe(operation json.RawMessage, viewer string) (I
 			return activity, err
 		}
 		activity.Label = "swap"
-		if viewer != "" && viewer == op.Offer.Maker && viewer != activity.Sender {
+		if viewer != "" && strings.EqualFold(viewer, op.Offer.Maker) && !strings.EqualFold(viewer, activity.Sender) {
 			// The maker gave what the offer gives and got what it wants, from the taker (the sender).
 			activity.Label = "swap (offer taken)"
 			add(IDActivityLine{Role: "gave", Address: activity.Sender, Asset: op.Offer.Give.Asset, Amount: op.Offer.Give.Amount, Note: "offer " + op.Offer.ID})
