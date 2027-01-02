@@ -169,7 +169,8 @@ func (t *Transport) throttle(ctx context.Context) error {
 // Send sends request to the first relay, and to the following relays when one is unavailable for
 // it: it cannot be reached, answers with a redirect or a server error (HTTP 5xx), declares or
 // sends an answer longer than the core's limit, or stays rate limited. The outcome is the last
-// relay's: its error, or its server error's answer.
+// relay's: its error, or its server error's answer. Where that would be an error and one of the
+// relays stayed rate limited, a read's error is RateLimited, whichever relay came last.
 //
 // For /transaction/submit, Send moves to the next relay only when the current relay certainly
 // did not take the transaction:
@@ -199,7 +200,7 @@ func (t *Transport) Send(ctx context.Context, request NodeRequest) (NodeResponse
 
 // sendFrom is Send that also says which relay (as Relays writes it) the answer is from. When gate
 // is set, it is asked before a relay is used; a relay it refuses is unavailable for the request, as
-// one that cannot be reached, and the next is tried. The outcome is then the last relay's error.
+// one that cannot be reached, and the next is tried.
 func (t *Transport) sendFrom(ctx context.Context, request NodeRequest, gate func(context.Context, string) error) (NodeResponse, string, error) {
 	once := isSubmitRequest(request)
 	return t.tryRelays(ctx, gate, once, func(url string) (NodeResponse, bool, error) {
@@ -224,7 +225,7 @@ func isSubmitRequest(request NodeRequest) bool {
 // When once is true, a later relay is tried only when exchange reports that the
 // current relay certainly did not take the request (unsent is true).
 func (t *Transport) tryRelays(ctx context.Context, gate func(context.Context, string) error, once bool, exchange func(string) (NodeResponse, bool, error)) (NodeResponse, string, error) {
-	var last error
+	var last, limited error
 	var answer *NodeResponse
 	var answerFrom string
 	for _, relay := range t.relays {
@@ -232,6 +233,9 @@ func (t *Transport) tryRelays(ctx context.Context, gate func(context.Context, st
 			if err := gate(ctx, relay); err != nil {
 				if ctx.Err() != nil {
 					return NodeResponse{}, "", ctx.Err()
+				}
+				if errorCode(err) == "RateLimited" {
+					limited = err
 				}
 				last, answer = err, nil
 				continue
@@ -256,10 +260,18 @@ func (t *Transport) tryRelays(ctx context.Context, gate func(context.Context, st
 		if code := errorCode(err); err == nil || (code != "NodeUnavailable" && code != "RateLimited") {
 			return response, relay, err
 		}
+		if errorCode(err) == "RateLimited" {
+			limited = err
+		}
 		last, answer = err, nil
 	}
 	if answer != nil {
 		return *answer, answerFrom, last
+	}
+	// A rate limited relay can answer the same read after a pause: another relay's failure must not
+	// hide that from the caller.
+	if limited != nil && !once {
+		last = limited
 	}
 	return NodeResponse{}, "", last
 }
