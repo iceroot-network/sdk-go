@@ -92,7 +92,8 @@ func (c *IDChain) WaitFinal(ctx context.Context, t *Transport, transaction strin
 		Handle  uint32      `json:"handle"`
 		Request NodeRequest `json:"request"`
 	}
-	if err := s.call(ctx, "idFinalityWaitStart", args, &started); err != nil {
+	err := s.call(ctx, "idFinalityWaitStart", args, &started)
+	if err != nil {
 		return FinalityResult{}, err
 	}
 	// The module's handle is released whatever happens; a cancelled context must not leave it.
@@ -127,12 +128,26 @@ func (c *IDChain) WaitFinal(ctx context.Context, t *Transport, transaction strin
 
 	// The relay's configuration is read first and held to the chain. Every other relay a later
 	// request fails over to is held to the chain before its answer is used.
-	response, from, err := t.sendFrom(ctx, started.Request, nil)
-	for err != nil {
+	// A relay that is busy or starting refuses this read as it refuses the later ones: it is asked again.
+	var step finalityStep
+	var from string
+	for {
+		var response NodeResponse
+		if response, from, err = t.sendFrom(ctx, started.Request, nil); err == nil {
+			if err = s.call(ctx, "idFinalityWaitConfigure", answerArgs(started.Handle, response), &step); err == nil {
+				break
+			}
+			if !passing(err) {
+				return FinalityResult{}, err
+			}
+			if err = rest(interval); err != nil {
+				return FinalityResult{}, err
+			}
+			continue
+		}
 		if err = limited(err); err != nil {
 			return FinalityResult{}, err
 		}
-		response, from, err = t.sendFrom(ctx, started.Request, nil)
 	}
 	checked := map[string]bool{from: true}
 	gate := func(ctx context.Context, url string) error {
@@ -148,10 +163,7 @@ func (c *IDChain) WaitFinal(ctx context.Context, t *Transport, transaction strin
 		return nil
 	}
 	var history waitHistory
-	var step finalityStep
-	if err = s.call(ctx, "idFinalityWaitConfigure", answerArgs(started.Handle, response), &step); err != nil {
-		return FinalityResult{}, err
-	}
+	var response NodeResponse
 	for {
 		switch step.Next {
 		case "final":
@@ -197,6 +209,26 @@ func (c *IDChain) WaitFinal(ctx context.Context, t *Transport, transaction strin
 			return FinalityResult{}, err
 		}
 	}
+}
+
+// passing reports whether err is a refusal that asking again may mend, as the module judges the later
+// answers of a wait: an error the node marks retriable, or the page of a web server in front of it. A
+// node error that contradicts its HTTP status or message is a BadResponse too, and is not asked again.
+func passing(err error) bool {
+	var refusal *Error
+	if !errors.As(err, &refusal) {
+		return false
+	}
+	var details struct {
+		Status    int    `json:"status"`
+		Retriable bool   `json:"retriable"`
+		Detail    string `json:"detail"`
+	}
+	if json.Unmarshal(refusal.Details, &details) != nil {
+		return false
+	}
+	page := details.Detail == "the answer is not a node error" && details.Status >= 502 && details.Status <= 504
+	return refusal.Code == "Node" && details.Retriable || refusal.Code == "BadResponse" && page
 }
 
 // rateLimit reports whether err is the transport's RateLimited, and the seconds the relay named (0
