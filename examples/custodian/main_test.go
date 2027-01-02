@@ -146,3 +146,22 @@ func TestThePoolIsDerivedInRangesWithinTheCallersDeadline(t *testing.T) {
 		}
 	}
 }
+
+func TestTheExampleRefusesAMessageWithoutItsQuotes(t *testing.T) {
+	network := networkFile(t)
+	for _, words := range [][]string{
+		{"-sign", "withdrawal", "approval", "7"},
+		{"-sign", "withdrawal", "approval", "7", "-index", "2"},
+		{"-index", "2", "stray"},
+		{"stray"},
+	} {
+		var out bytes.Buffer
+		err := run(append([]string{"-network", network}, words...), environment(map[string]string{"ICEROOT_PHRASE": phrase}), &out)
+		if err == nil || !strings.Contains(err.Error(), "belongs to no flag") {
+			t.Errorf("%q: %v", words, err)
+		}
+		if out.Len() != 0 {
+			t.Errorf("%q: %s", words, out.String())
+		}
+	}
+}
