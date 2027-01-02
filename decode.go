@@ -534,8 +534,10 @@ func (activity IDActivity) describe(operation json.RawMessage, viewer string) (I
 // asset. The node lists one credit per lock, named by its lock id (operations of the type
 // TIME_LOCK_CLAIM, HTLC_CLAIM and HTLC_REFUND); each fills the "lock" line of that lock with the
 // credited account (Address), the Asset and the Amount. A credit whose lock the row does not name
-// is added as a line of its own. Rows of every other kind are returned as they are, and so is a
-// row when the node lists no credit. The receiver is not changed.
+// is added as a line of its own. The node names the asset of every amount, ROOT as 64 zeros: a
+// credit that names none is left out here, and NodeActivity refuses it. Rows of every other kind
+// are returned as they are, and so is a row when the node lists no credit. The receiver is not
+// changed.
 func (a IDActivity) WithNodeOperations(operations []IDNodeOperation) IDActivity {
 	wanted := strings.ToUpper(strings.ReplaceAll(a.Kind, "-", "_"))
 	switch wanted {
@@ -555,7 +557,7 @@ func (a IDActivity) WithNodeOperations(operations []IDNodeOperation) IDActivity 
 		}
 		asset := operation.Amount.Currency.Metadata.AssetID
 		if asset == "" {
-			asset = rootAsset
+			continue
 		}
 		lockID, _ := operation.Metadata["lock_id"].(string)
 		placed := false
@@ -580,6 +582,11 @@ func (a IDActivity) WithNodeOperations(operations []IDNodeOperation) IDActivity 
 // display only. This does not verify the node's description.
 func (c *IDChain) NodeActivity(ctx context.Context, transaction IDNodeTransaction, configuration json.RawMessage, viewer string) (IDActivity, error) {
 	m := transaction.Metadata
+	for _, operation := range transaction.Operations {
+		if !transaction.IsBlockLevel() && operation.Amount != nil && operation.Amount.Currency.Metadata.AssetID == "" {
+			return IDActivity{}, &Error{Code: "BadResponse", Message: "an amount of the node's transaction does not name its asset"}
+		}
+	}
 	if !transaction.IsBlockLevel() && (m.WitnessStatus == "sealed" || (m.WitnessStatus == "full" && m.Raw == "")) {
 		if err := ctx.Err(); err != nil {
 			return IDActivity{}, err
