@@ -80,8 +80,9 @@ type Transport struct {
 	limits  transportLimits
 	pause   func(context.Context, time.Duration) error
 	spacing time.Duration
-	mu      sync.Mutex
-	next    time.Time
+	// turn holds one token: who has it waits for next, the others queue for it.
+	turn chan struct{}
+	next time.Time
 }
 
 // NewTransport makes the transport of p's relays. A relay URL the core refuses is InvalidRequest;
@@ -108,6 +109,7 @@ func (s *SDK) NewTransport(ctx context.Context, p Profile, o TransportOptions) (
 	case o.MinInterval < 0:
 		t.spacing = 0
 	}
+	t.turn = make(chan struct{}, 1)
 	if err := s.call(ctx, "transportLimits", nil, &t.limits); err != nil {
 		return nil, err
 	}
@@ -140,29 +142,25 @@ func wait(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// throttle waits for this request's turn. A request that is canceled while it waits gives its turn
-// back when no other request has queued behind it, so that it does not delay the next one.
+// throttle waits for this request's turn. Only a request that is sent takes a turn: one that is
+// canceled while it waits, alone or together with others, does not delay the next one.
 func (t *Transport) throttle(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	t.mu.Lock()
-	now := time.Now()
-	at := t.next
-	if at.Before(now) {
-		at = now
+	select {
+	case t.turn <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
 	}
-	end := at.Add(t.spacing)
-	t.next = end
-	t.mu.Unlock()
-	if err := wait(ctx, time.Until(at)); err != nil {
-		t.mu.Lock()
-		if t.next.Equal(end) {
-			t.next = at
-		}
-		t.mu.Unlock()
+	defer func() { <-t.turn }()
+	if err := wait(ctx, time.Until(t.next)); err != nil {
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	t.next = time.Now().Add(t.spacing)
 	return nil
 }
 
