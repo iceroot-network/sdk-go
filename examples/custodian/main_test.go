@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const phrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art"
@@ -102,6 +103,45 @@ func TestTheExampleAsksForItsInputs(t *testing.T) {
 		}
 		if out.Len() != 0 {
 			t.Errorf("%s: wrote %q", name, out.String())
+		}
+	}
+}
+
+// slowWriter holds one line back until the run's time is over, as a terminal or a pipe can.
+type slowWriter struct {
+	bytes.Buffer
+	line  int // the line that is held back, counted from 1
+	hold  time.Duration
+	lines int
+}
+
+func (w *slowWriter) Write(text []byte) (int, error) {
+	if w.lines++; w.lines == w.line {
+		time.Sleep(w.hold)
+	}
+	return w.Buffer.Write(text)
+}
+
+// The time of the run also covers the signing and the verifying: an end that comes there says so, as
+// one in the pool does, and not only "context deadline exceeded".
+func TestTheExampleSaysThatItsTimeEndedWhileSigningOrVerifying(t *testing.T) {
+	network := networkFile(t)
+	for line, step := range map[int]string{1: "signing", 2: "verifying"} {
+		// On a busy machine the time can end before the line that is held back: then it is given twice the time.
+		for limit := 4 * time.Second; ; limit *= 2 {
+			out := &slowWriter{line: line, hold: limit}
+			err := run([]string{"-network", network, "-count", "1", "-timeout", limit.String(), "-sign", "withdrawal approval 7"},
+				environment(map[string]string{"ICEROOT_PHRASE": phrase}), out)
+			if out.lines < line && limit < time.Minute {
+				continue
+			}
+			if want := "did not finish within " + limit.String() + " (-timeout)"; err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("the time ended while %s: %v", step, err)
+			}
+			if out.lines != line {
+				t.Errorf("the time ended while %s: %d lines were written, want %d", step, out.lines, line)
+			}
+			break
 		}
 	}
 }
