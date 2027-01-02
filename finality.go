@@ -212,20 +212,23 @@ func (c *IDChain) WaitFinal(ctx context.Context, t *Transport, transaction strin
 }
 
 // passing reports whether err is a refusal that asking again may mend, as the module judges the later
-// answers of a wait: an error the node marks retriable, or the page of a web server in front of it.
+// answers of a wait: an error the node marks retriable, or the page of a web server in front of it. A
+// node error that contradicts its HTTP status or message is a BadResponse too, and is not asked again.
 func passing(err error) bool {
 	var refusal *Error
 	if !errors.As(err, &refusal) {
 		return false
 	}
 	var details struct {
-		Status    int  `json:"status"`
-		Retriable bool `json:"retriable"`
+		Status    int    `json:"status"`
+		Retriable bool   `json:"retriable"`
+		Detail    string `json:"detail"`
 	}
 	if json.Unmarshal(refusal.Details, &details) != nil {
 		return false
 	}
-	return refusal.Code == "Node" && details.Retriable || refusal.Code == "BadResponse" && details.Status >= 502 && details.Status <= 504
+	page := details.Detail == "the answer is not a node error" && details.Status >= 502 && details.Status <= 504
+	return refusal.Code == "Node" && details.Retriable || refusal.Code == "BadResponse" && page
 }
 
 // rateLimit reports whether err is the transport's RateLimited, and the seconds the relay named (0

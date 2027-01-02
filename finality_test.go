@@ -386,6 +386,26 @@ func TestWaitFinalAsksAgainWhenTheConfigurationIsRefusedForTheMoment(t *testing.
 	if _, err := chain.WaitFinal(context.Background(), transport, finTx, FinalityWaitOptions{Sleep: sleeps.sleep}); errorCode(err) != "Node" || len(sleeps.asked) != 0 || len(relay.asked()) != 1 {
 		t.Fatalf("not supported: error %v, slept %v, asked %v", err, sleeps.asked, relay.asked())
 	}
+	// So does a node error that contradicts its HTTP status, on the first request and on a later one.
+	wrong := []finRoute{{file: "error-not-supported.answer.json", status: http.StatusServiceUnavailable}}
+	for name, routes := range map[string]map[string][]finRoute{
+		"first request": {"/api/network/configuration": wrong},
+		"later request": {"/api/network/configuration": {{file: "network-configuration.answer.json"}}, "/api/block/transaction": wrong},
+	} {
+		chain, transport := finChain(t, s, newFinRelay(t, routes))
+		ctx, cancel := context.WithCancel(context.Background())
+		pauses := 0
+		_, err := chain.WaitFinal(ctx, transport, finTx, FinalityWaitOptions{Block: &finTipBlock, Sleep: func(ctx context.Context, _ time.Duration) error {
+			if pauses++; pauses == 3 {
+				cancel()
+			}
+			return ctx.Err()
+		}})
+		cancel()
+		if errorCode(err) != "BadResponse" || pauses != 0 {
+			t.Errorf("%s: error %v after %d pauses, want BadResponse at once", name, err, pauses)
+		}
+	}
 }
 
 func TestWaitFinalRefusesARelayOfAnotherChainBeforeAnythingOfItIsUsed(t *testing.T) {
