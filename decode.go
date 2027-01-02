@@ -78,7 +78,7 @@ type IDNodeTransaction struct {
 		CarriedKey    string          `json:"carried_key,omitempty"`
 		Raw           string          `json:"raw,omitempty"`
 		Finalized     *bool           `json:"finalized"`
-		AssetTotals   []IDAssetTotal  `json:"asset_totals,omitempty"`
+		AssetTotals   []IDAssetTotal  `json:"asset_totals,omitzero"`
 	} `json:"metadata"`
 }
 
