@@ -127,14 +127,21 @@ func (w *slowWriter) Write(text []byte) (int, error) {
 func TestTheExampleSaysThatItsTimeEndedWhileSigningOrVerifying(t *testing.T) {
 	network := networkFile(t)
 	for line, step := range map[int]string{1: "signing", 2: "verifying"} {
-		out := &slowWriter{line: line, hold: 4 * time.Second}
-		err := run([]string{"-network", network, "-count", "1", "-timeout", "4s", "-sign", "withdrawal approval 7"},
-			environment(map[string]string{"ICEROOT_PHRASE": phrase}), out)
-		if err == nil || !strings.Contains(err.Error(), "did not finish within 4s (-timeout)") {
-			t.Errorf("the time ended while %s: %v", step, err)
-		}
-		if out.lines != line {
-			t.Errorf("the time ended while %s: %d lines were written, want %d", step, out.lines, line)
+		// On a busy machine the time can end before the line that is held back: then it is given twice the time.
+		for limit := 4 * time.Second; ; limit *= 2 {
+			out := &slowWriter{line: line, hold: limit}
+			err := run([]string{"-network", network, "-count", "1", "-timeout", limit.String(), "-sign", "withdrawal approval 7"},
+				environment(map[string]string{"ICEROOT_PHRASE": phrase}), out)
+			if out.lines < line && limit < time.Minute {
+				continue
+			}
+			if want := "did not finish within " + limit.String() + " (-timeout)"; err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("the time ended while %s: %v", step, err)
+			}
+			if out.lines != line {
+				t.Errorf("the time ended while %s: %d lines were written, want %d", step, out.lines, line)
+			}
+			break
 		}
 	}
 }
